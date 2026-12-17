@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 # Add src to sys.path
-root_dir = Path(__file__).resolve().parents[6]
+root_dir = Path(__file__).resolve().parents[2]
 if str(root_dir / "src") not in sys.path:
     sys.path.append(str(root_dir / "src"))
 

@@ -13,10 +13,10 @@ from pathlib import Path
 import sys
 import ruamel.yaml as yaml
 
-# Add project root to sys.path
-project_root = Path(__file__).resolve().parents[6]
-sys.path.append(str(project_root / "src"))
-sys.path.append(str(Path(__file__).resolve().parent))
+# Add project src to sys.path
+project_root = Path(__file__).resolve().parents[2]
+if str(project_root / "src") not in sys.path:
+    sys.path.append(str(project_root / "src"))
 
 from doom_agent.algorithms.dreamer.v3.agent import DreamerV3Agent
 

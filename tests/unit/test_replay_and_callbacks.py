@@ -8,11 +8,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 # Add src to path
-project_root = Path(__file__).resolve().parents[6]
-sys.path.append(str(project_root / "src"))
-# Local import fix
-current_dir = Path(__file__).resolve().parent
-sys.path.append(str(current_dir))
+project_root = Path(__file__).resolve().parents[2]
+if str(project_root / "src") not in sys.path:
+    sys.path.append(str(project_root / "src"))
 
 from doom_agent.algorithms.dreamer.v3.replay_buffer import ReplayBuffer
 from doom_agent.algorithms.dreamer.v3.callbacks import (
@@ -109,17 +107,19 @@ class TestAdvancedFeatures(unittest.TestCase):
 
     def test_video_recorder_threshold_trigger_with_parallel_steps(self):
         """VideoRecorderCallback triggers even when n_envs does not divide render_freq."""
-        cb = VideoRecorderCallback(
-            eval_env=MagicMock(),
-            agent=MagicMock(),
-            save_path="test_videos",
-            render_freq=50_000,
-        )
-        triggered_steps = [s for s in range(12, 110_000, 12) if cb.should_record(s)]
-        self.assertEqual(len(triggered_steps), 2)
-        self.assertGreaterEqual(triggered_steps[0], 50_000)
-        self.assertLess(triggered_steps[0], 50_012)
-        self.assertGreaterEqual(triggered_steps[1], 100_000)
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cb = VideoRecorderCallback(
+                eval_env=MagicMock(),
+                agent=MagicMock(),
+                save_path=tmpdir,
+                render_freq=50_000,
+            )
+            triggered_steps = [s for s in range(12, 110_000, 12) if cb.should_record(s)]
+            self.assertEqual(len(triggered_steps), 2)
+            self.assertGreaterEqual(triggered_steps[0], 50_000)
+            self.assertLess(triggered_steps[0], 50_012)
+            self.assertGreaterEqual(triggered_steps[1], 100_000)
 
     def test_metrics_callback_detailed(self):
         """MetricsCallback logs gameplay & NM512 losses locally without W&B and batches W&B logs."""

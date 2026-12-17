@@ -38,10 +38,14 @@ dev = [
     "pytest",
 ]
 
+[project.scripts]
+doom-train = "doom_agent.algorithms.dreamer.v3.train:train_hydra"
+doom-watch = "doom_agent.algorithms.dreamer.v3.visualize:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
-testpaths = ["src/doom_agent/algorithms/dreamer/v3/tests"]
+testpaths = ["tests/unit"]
 
