@@ -1,6 +1,6 @@
 # 🎮 doom-agent
 
-Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refuerzo Profundo (DRL)** sobre el simulador [ViZDoom](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/scenarios). El proyecto abarca desde métodos clásicos libres de modelo (DQN, A2C, PPO) hasta arquitecturas de vanguardia basadas en modelos de mundo (**World Models / DreamerV3**) y aprendizaje por imitación (**Behavior Cloning**).
+Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refuerzo Profundo (DRL)** sobre el simulador [ViZDoom](src/doom_agent/scenarios). El proyecto abarca desde métodos clásicos libres de modelo (DQN, A2C, A3C, DDPG, PPO) hasta **Model-Based RL** con **DreamerV3** (RSSM discreto, imaginación latente, aumentación simétrica y pre-entrenamiento supervisado por *Behavior Cloning*).
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![PyTorch 2.x](https://img.shields.io/badge/PyTorch-2.x-orange.svg)](https://pytorch.org/)
@@ -12,121 +12,152 @@ Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refu
 
 ## 📑 Índice de Documentación
 
-Para una inmersión detallada en los diferentes aspectos del proyecto, consulta los módulos especializados:
+- 🏛️ **[Arquitectura de Software y Principios SOLID](docs/ARCHITECTURE.md)**: Capas desacopladas, `ReplayBuffer` multi-entorno, mapeo canónico de acciones, *Behavior Cloning* supervisado y callbacks.
+- 🔬 **[Benchmarking Científico y Baselines SOTA](docs/BENCHMARKS.md)**: Comparativas reproducibles frente a referentes históricos (*Arnold 2017*, *Intel DFP 2016*, *Sample Factory 2022*) y suite de ablaciones.
+- ⚡ **[Guía de Entrenamiento y Perfiles de Hardware](docs/HARDWARE_AND_TRAINING.md)**: Configuración con Hydra, perfiles GPU (`rtx3060`, `rtx5090`, `rtx6000ada`, `rtx6000_peak`, `h200`) y despliegue reproducible en la nube.
+- 🧠 **[Fundamentos Teóricos y Matemáticos](src/doom_agent/algorithms/dreamer/v3/THEORY.md)**: Derivación del RSSM, escalado SymLog e *Imitation Learning*.
+- 📝 **[Changelog Técnico de DreamerV3](src/doom_agent/algorithms/dreamer/v3/CHANGELOG.md)**: Registro detallado de mejoras, correcciones y decisiones de diseño.
+- 📊 **[Resultados Experimentales](RESULTS.md)**: Historial de ejecuciones y métricas exportadas.
 
-- 🏛️ **[Arquitectura de Software y Principios SOLID](file:///home/darkstar/Workspace/ai/rl/doom-agent/docs/ARCHITECTURE.md)**: Estructura del código, patrones de diseño, flujo de datos y diagramas de secuencia.
-- 🔬 **[Benchmarking Científico y Baselines SOTA](file:///home/darkstar/Workspace/ai/rl/doom-agent/docs/BENCHMARKS.md)**: Comparativas reproducibles frente a campeones históricos (*Arnold 2017*, *Intel DFP 2016*, *Sample Factory 2022*).
-- ⚡ **[Guía de Entrenamiento y Perfiles de Hardware](file:///home/darkstar/Workspace/ai/rl/doom-agent/docs/HARDWARE_AND_TRAINING.md)**: Despliegue en GPUs locales (*RTX 3060/5090/6000 Ada*) o instancias de nube (*NVIDIA H200*).
-- 🧠 **[Fundamentos Teóricos y Matemáticos](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/THEORY.md)**: Derivación del RSSM, SymLog scaling e Imitation Learning (Behavior Cloning).
-- 📊 **[Resultados Experimentales](file:///home/darkstar/Workspace/ai/rl/doom-agent/RESULTS.md)**: Historial de ejecuciones, recompensas alcanzadas y métricas de combate.
+---
+
+## ✨ Características Clave de DreamerV3
+
+- **Actor Discreto Nativo (`onehot` + `reinforce`)**: Adaptación de `nm512_dreamer` configurada para el espacio de 12 acciones discretas de ViZDoom (con compatibilidad automática al cargar checkpoints legacy).
+- **`ReplayBuffer` Multi-Entorno Sin Interleaving**: Buffers circulares independientes por entorno (`n_envs`) que garantizan secuencias cronológicas coherentes para el RSSM sin cruzar fronteras de entorno ni el borde circular.
+- **Pre-entrenamiento Supervisado (*Behavior Cloning*)**: [OfflineDoomDataset](src/doom_agent/data/dataset.py) mapea vectores multi-botón de demostraciones expertas (Arnold) al espacio canónico de 12 acciones ([common/actions.py](src/doom_agent/common/actions.py)), deriva `is_first` a partir de todos los `dones` y entrena el World Model + Actor con `train_bc_step`.
+- **Aislamiento de Estado Latente y Currículo Dinámico**: `train_state` y `eval_state` separados para que evaluaciones y grabaciones GIF no reinicien los estados recurrentes de entrenamiento, con transición anticipada de etapa por `target_reward`.
+- **Reproducibilidad en Cloud**: Los parches sobre `nm512_dreamer` (PyTorch 2.x `torch.amp`, *random crop* y soporte `spawn`) están versionados en [nm512_dreamer.patch](src/doom_agent/algorithms/dreamer/v3/patches/nm512_dreamer.patch) y aplicados automáticamente por [setup_cloud.sh](setup_cloud.sh).
 
 ---
 
 ## 🚀 Inicio Rápido (Quickstart)
 
-### 1. Instalación de Dependencias
+### 1. Instalación
 
 ```bash
-# Clonar e inicializar entorno virtual
 python -m venv venv
 source venv/bin/activate
 
-# Instalar dependencias esenciales
+# Instalación editable del paquete (recomendado; evita configurar PYTHONPATH manualmente)
+pip install -e ".[dev]"
+
+# Alternativa para entornos cloud con versiones fijadas
 pip install -r requirements_cloud.txt
 ```
 
-### 2. Exportar la Raíz del Código
+> En instancias cloud Linux limpias (RunPod / Lambda / Vast.ai), ejecuta `bash setup_cloud.sh` para instalar dependencias de sistema de ViZDoom, clonar `nm512_dreamer` y aplicar `nm512_dreamer.patch`.
+
+### 2. Entrenar DreamerV3
 
 ```bash
-export PYTHONPATH="$(pwd)/src:$(pwd)"
-```
-
-### 3. Entrenar el Agente SOTA (DreamerV3)
-
-```bash
-# Lanzar entrenamiento en escenario deathmatch con perfil para GPU local
+# Entrenamiento local en GPU RTX 3060 (currículo Deathmatch)
 python src/doom_agent/algorithms/dreamer/v3/train.py \
-  scenario=deathmatch \
+  scenario=deathmatch_curriculum \
   hardware=rtx3060 \
   wandb.enabled=false \
   device=cuda
+
+# Entrenamiento con pre-entrenamiento supervisado (Behavior Cloning) sobre replays de Arnold
+python src/doom_agent/algorithms/dreamer/v3/train.py \
+  scenario=deathmatch_curriculum \
+  hardware=rtx3060 \
+  agent.pretrain_bc=true \
+  agent.pretrain_bc_path=data/expert_replays \
+  agent.pretrain_steps=10000 \
+  wandb.enabled=false
 ```
 
-### 4. Probar Incentivos con el Validador de Recompensas
+También hay lanzadores preparados por perfil de hardware: [test_local_3060.sh](test_local_3060.sh), [run_deathmatch_5090.sh](run_deathmatch_5090.sh), [run_deathmatch_6000ada.sh](run_deathmatch_6000ada.sh), [run_peak_performance.sh](run_peak_performance.sh) y [train_h200_sota.sh](train_h200_sota.sh).
 
-Prueba la física de recompensas en tiempo real controlando manualmente al agente antes de comenzar entrenamientos costosos:
+### 3. Validar Recompensas y Visualizar Agentes
 
 ```bash
-# Modo manual interactivo (W/A/S/D + mouse/espacio)
+# Modo manual interactivo (W/A/S/D + Q/E + Espacio)
 python scripts/test_reward_shaping.py --manual
 
-# Modo espectador sobre un agente entrenado
-python scripts/test_reward_shaping.py --agent_run <RUN_ID>
+# Modo espectador con un checkpoint entrenado de DreamerV3
+python scripts/test_reward_shaping.py --agent_run <RUTA_AL_CHECKPOINT.pt>
+
+# Visualizador dedicado de DreamerV3 (autodetección de arquitectura y canales)
+python src/doom_agent/algorithms/dreamer/v3/visualize.py --path <RUTA_CHECKPOINT_O_RUN>
+```
+
+### 4. Ejecutar Pruebas Automatizadas
+
+```bash
+pytest
+# o con unittest directamente:
+PYTHONPATH="$(pwd)/src:$(pwd)" python -m unittest discover -s src/doom_agent/algorithms/dreamer/v3/tests -p "test_*.py" -v
 ```
 
 ---
 
 ## 🤖 Catálogo de Algoritmos Implementados
 
-| Algoritmo | Familia | Ubicación en el Repositorio | Descripción / Estado |
+| Algoritmo | Familia | Ubicación | Descripción |
 |---|---|---|---|
-| **DreamerV3** | Model-Based RL | [src/doom_agent/algorithms/dreamer/v3](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3) | **Agente insignia**. Aprendizaje en espacio latente (*RSSM*), aumentación simétrica y currículo adaptativo. |
-| **PPO (v1 - v5)** | Policy Gradient | [src/doom_agent/algorithms/ppo](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/ppo) | Baselines basados en Stable-Baselines3. PPO v5 implementa currículo de habilidades en *Deadly Corridor*. |
-| **DQN / DDDQN** | Value-Based | [src/doom_agent/algorithms/dqn](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dqn) | Deep Q-Networks con extensiones Dueling y Double DQN sobre frames preprocesados. |
-| **A2C / A3C** | Actor-Critic | [src/doom_agent/algorithms/a2c](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/a2c), [a3c](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/a3c) | Implementaciones sincrónicas y asincrónicas en entornos de acción continua y discreta. |
-| **DDPG** | Deterministic Policy | [src/doom_agent/algorithms/ddpg](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/ddpg) | Variante para espacios de acción continua con red crítica profunda. |
+| **DreamerV3** | Model-Based RL | [src/doom_agent/algorithms/dreamer/v3](src/doom_agent/algorithms/dreamer/v3) | **Agente insignia**. RSSM discreto, actor `onehot`+`reinforce`, buffer multi-entorno, *mirror learning*, currículo adaptativo y *Behavior Cloning* supervisado. |
+| **PPO (v1 - v5)** | Policy Gradient | [src/doom_agent/algorithms/ppo](src/doom_agent/algorithms/ppo) | Baselines sobre Stable-Baselines3; PPO v5 incluye currículo de habilidades y arquitectura transformer. |
+| **DQN / DDDQN** | Value-Based | [src/doom_agent/algorithms/dqn](src/doom_agent/algorithms/dqn) | Deep Q-Networks con extensiones Dueling y Double DQN. |
+| **A2C / A3C** | Actor-Critic | [src/doom_agent/algorithms/a2c](src/doom_agent/algorithms/a2c), [a3c](src/doom_agent/algorithms/a3c) | Implementaciones sincrónicas y asincrónicas en ViZDoom. |
+| **DDPG** | Deterministic Policy | [src/doom_agent/algorithms/ddpg](src/doom_agent/algorithms/ddpg) | Variante actor-crítico determinista para control continuo. |
 
 ---
 
-## 🏆 Suite de Benchmarking SOTA
+## 🏆 Suite de Benchmarking SOTA y Ablaciones
 
-El proyecto incluye adaptadores para enfrentar a DreamerV3 contra los mayores referentes competitivos de ViZDoom:
+El proyecto integra adaptadores estandarizados (`select_action` → vector universal de 7 botones) para comparar **DreamerV3** contra referentes históricos en `deathmatch.cfg`:
+- **Arnold (2017)** — DRQN campeón de ViZDoom 2017 ([arnold_adapter.py](scripts/arnold_adapter.py))
+- **Intel DFP (2016)** — Direct Future Prediction ([dfp_adapter.py](scripts/dfp_adapter.py))
+- **Sample Factory (2022)** — APPO LSTM con espacio de acción de 6 ramas ([sf_adapter.py](scripts/sf_adapter.py))
+- **Random Baseline** — Control aleatorio uniforme ([random_adapter.py](scripts/random_adapter.py))
 
-```mermaid
-pie title Distribución de Evaluación en Deathmatch (Scientific Benchmark)
-    "DreamerV3 (Propuesto)" : 30
-    "Arnold (Campeón 2017)" : 30
-    "Intel DFP (Campeón 2016)" : 30
-    "Sample Factory (2022)" : 30
-    "Random (Baseline)" : 30
-```
-
-Para reproducir la evaluación científica estandarizada:
 ```bash
-python scripts/run_scientific_benchmark.py
+# Evaluación científica estandarizada (con Welch's t-test pairwise y gráficas)
+python scripts/run_scientific_benchmark.py --episodes 30 --dreamer_ckpt <RUTA_AL_CHECKPOINT.pt>
+
+# Suite de ablaciones (BC, simetría, reward shaping, capacidad RSSM)
+bash scripts/run_ablation_suite.sh
+python scripts/compare_ablations.py --dir results/ablations
 ```
-Consulta la guía completa en [docs/BENCHMARKS.md](file:///home/darkstar/Workspace/ai/rl/doom-agent/docs/BENCHMARKS.md).
+
+Consulta la metodología completa en [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ---
 
 ## 📂 Estructura del Repositorio
 
-```
+```text
 doom-agent/
+├── pyproject.toml                       # Empaquetado editable y configuración de pytest
+├── requirements_cloud.txt               # Dependencias fijadas para despliegue en GPU cloud
+├── setup_cloud.sh                       # Aprovisionamiento cloud + aplicación de nm512_dreamer.patch
 ├── src/doom_agent/
-│   ├── algorithms/       # Algoritmos RL modulares (dreamer/v3, ppo, dqn, a2c, ddpg)
-│   ├── common/           # Redes neuronales comunes, monitores de SB3 y métricas
-│   ├── data/             # OfflineDoomDataset para Behavior Cloning (.npz)
-│   ├── scenarios/        # Archivos de configuración (.cfg) y mapas (.wad) de ViZDoom
-│   ├── utils/            # Memoria de experiencia, schedulers lineales y utilidades
-│   └── wrappers/         # Wrappers de entorno (DoomDreamerEnv, Gym wrappers)
-├── docs/                 # Documentación técnica, papers y esquemas arquitectónicos
-│   ├── ARCHITECTURE.md   # Arquitectura de software y principios de diseño
-│   ├── BENCHMARKS.md     # Comparativas y metodología de evaluación SOTA
-│   └── HARDWARE_AND_TRAINING.md # Guía de aceleración por GPU y computación cloud
-├── scripts/              # Herramientas de benchmarking, adaptadores y validación
-├── external/             # Modelos preentrenados y código fuente de Arnold y DFP
-├── results/              # Manifiestos de corridas, métricas y gráficas exportadas
-└── tests/                # Pruebas automatizadas y suites de verificación
+│   ├── algorithms/
+│   │   ├── dreamer/v3/                  # Agente DreamerV3 (agent, train, replay_buffer, callbacks, conf, patches, tests)
+│   │   ├── ppo/                         # PPO v1 - v5 (SB3 + currículo)
+│   │   └── dqn/ a2c/ a3c/ ddpg/         # Implementaciones clásicas de referencia
+│   ├── common/                          # Acciones canónicas y utilidades compartidas (actions.py, models.py)
+│   ├── data/                            # OfflineDoomDataset para Behavior Cloning (.npz)
+│   ├── scenarios/                       # Escenarios (.cfg) y mapas (.wad) de ViZDoom
+│   ├── utils/                           # Schedulers y utilidades auxiliares
+│   └── wrappers/                        # Wrappers de Gymnasium / ViZDoom
+├── docs/                                # Documentación técnica, arquitectura, benchmarks y papers
+├── scripts/                             # Adaptadores SOTA, benchmark científico, ablaciones y validador
+├── external/                            # Repositorios y pesos preentrenados (Arnold, DFP, Sample Factory)
+├── data/expert_replays/                 # Chunks .npz de demostraciones expertas para BC
+└── results/                             # Métricas, reportes de benchmark y ablaciones
 ```
 
 ---
 
 ## 📜 Licencia y Referencias
 
-El código de este repositorio está desarrollado bajo fines de investigación académica en Inteligencia Artificial y Aprendizaje por Refuerzo.
+Proyecto desarrollado con fines de investigación en Inteligencia Artificial y Aprendizaje por Refuerzo.
 
 ### Citas Relevantes
 - **DreamerV3**: Hafner et al. (2023) *Mastering Diverse Domains through World Models*.
 - **Arnold**: Lample & Chaplot (2017) *Playing FPS Games with Deep Reinforcement Learning*.
 - **Direct Future Prediction**: Dosovitskiy & Koltun (2016) *Learning to Act by Predicting the Future*.
+- **Sample Factory**: Petrenko et al. (2020) *Sample Factory: Egocentric 3D Control from Pixels at 100000 FPS with Asynchronous Reinforcement Learning*.

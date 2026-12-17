@@ -1,6 +1,6 @@
 # 🏛️ Arquitectura del Sistema: doom-agent
 
-Este documento detalla la arquitectura de software, los patrones de diseño y el flujo de datos del ecosistema [doom-agent](file:///home/darkstar/Workspace/ai/rl/doom-agent/README.md).
+Este documento detalla la arquitectura de software, los patrones de diseño y el flujo de datos del ecosistema [doom-agent](../README.md).
 
 ---
 
@@ -39,37 +39,40 @@ graph TD
 
 ### 2.1. Capa de Simulación y Entorno
 
-- **[DoomDreamerEnv](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/doom_envs.py#L125)**:
+- **[DoomDreamerEnv](../src/doom_agent/algorithms/dreamer/v3/doom_envs.py)**:
   Envuelve la API de bajo nivel `vizdoom.DoomGame` para satisfacer los requerimientos de DreamerV3.
-  - **Preprocesamiento**: Convierte frames de ViZDoom a resoluciones consistentes ($64 \times 64 \times 3$ o $64 \times 64 \times 1$) utilizando OpenCV con transposición de canales robusta (`robust_transpose`).
-  - **Frame Skipping**: Soporta saltos configurables (típicamente 4 frames) acumulando o preservando la física del juego.
-  - **Reward Shaping**: Modula la recompensa bruta con penalizaciones por pérdida de salud (`health_penalty`), gasto excesivo de munición (`ammo_penalty`), bonos por eliminación (`frag_bonus`) e incentivos de desplazamiento espacial (`movement_reward`).
-- **Espacio de Acciones Universal ([universal_actions](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/doom_envs.py#L102))**:
-  Conjunto unificado de botones que cubre movimiento hacia adelante/atrás, giros, desplazamientos laterales y ataque combinado, facilitando la transferencia de políticas entre escenarios dispares (*deadly corridor*, *defend the center*, *deathmatch*).
-- **Simetría Horizontal (*Mirror Learning*)**:
-  A través de la función [flip_actions](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/train.py#L58), los frames invertidos horizontalmente se asocian a sus acciones simétricas inversas (por ejemplo, girar a la izquierda pasa a ser girar a la derecha), duplicando la eficiencia de muestras sin coste computacional en simulación.
+  - **Preprocesamiento**: Convierte frames de ViZDoom a la resolución configurada en `cfg.agent.obs_shape` ($64 \times 64 \times 3$ o $64 \times 64 \times 1$) utilizando OpenCV con transposición de canales robusta (`robust_transpose`).
+  - **Variables de Juego Dinámicas**: Resuelve `KILLCOUNT`/`FRAGCOUNT`, `AMMO2`, `HEALTH`, `POSITION_X` y `POSITION_Y` mediante `get_available_game_variables()`, sin asumir índices posicionales fijos entre distintos `.cfg`, y contabiliza `ammo_consumed` acumulado por episodio.
+  - **Frame Skipping**: Soporta saltos configurables (típicamente 4 frames) acumulando la recompensa del simulador.
+  - **Reward Shaping**: Modula la recompensa bruta con penalizaciones por pérdida de salud (`health_penalty`), gasto de munición (`ammo_penalty`), bonos por eliminación (`frag_bonus`) e incentivos de desplazamiento neto (`movement_reward`).
+- **Espacio de Acciones Canónico y Simetría ([common/actions.py](../src/doom_agent/common/actions.py))**:
+  Define `UNIVERSAL_ACTION_VECTORS` (12 acciones discretas sobre 7 botones) como fuente única de verdad compartida entre el entorno, el dataset offline y los adaptadores. La función `build_horizontal_flip_map` deriva automáticamente la permutación de espejo horizontal para cualquier tabla de acciones (*universal*, *deadly corridor*, *defend the center*), duplicando la eficiencia de muestras mediante *Mirror Learning*.
+- **`ReplayBuffer` Multi-Entorno ([replay_buffer.py](../src/doom_agent/algorithms/dreamer/v3/replay_buffer.py))**:
+  Almacena las transiciones en buffers circulares independientes por entorno `(n_envs, capacity_per_env, ...)`. El muestreo vectorial garantiza que toda secuencia pertenezca a un único entorno en orden cronológico estricto sin cruzar el puntero de escritura `write_pos`.
 
 ---
 
 ### 2.2. Capa de Modelado y Aprendizaje (DreamerV3)
 
-El agente está encapsulado en [DreamerV3Agent](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/agent.py#L61) adaptando la implementación `nm512_dreamer`:
+El agente está encapsulado en [DreamerV3Agent](../src/doom_agent/algorithms/dreamer/v3/agent.py) adaptando `nm512_dreamer` con defaults discretos para ViZDoom (`actor.dist = "onehot"`, `actor.std = "none"`, `imag_gradient = "reinforce"`):
 
 - **RSSM (Recurrent State-Space Model)**:
-  Mantiene un estado determinista $h_t$ (mediante un GRU) y un estado estocástico $z_t$ (32 distribuciones categóricas de 32 clases). La discretización previene el colapso de representación y estabiliza el modelo frente a ruido visual en texturas de Doom.
-- **Escalado SymLog**:
-  Transforma observaciones y señales de recompensa dispares mediantes escalado bi-logarítmico $\text{symlog}(x) = \text{sign}(x) \ln(|x| + 1)$, eliminando la necesidad de normalización ad-hoc de recompensas.
-- **Entrenamiento en Imaginación**:
-  El par Actor-Crítico no aprende interactuando exclusivamente con el simulador, sino proyectando trayectorias latentes de $\approx 15$ pasos hacia el futuro sobre el World Model entrenado.
+  Mantiene un estado determinista $h_t$ (mediante un GRU) y un estado estocástico $z_t$ (32 distribuciones categóricas de 32 clases).
+- **Aislamiento de Estado Latente**:
+  Mantiene `train_state` y `eval_state` independientes para que las evaluaciones periódicas y grabaciones de video no reinicien los estados recurrentes de los entornos paralelos de entrenamiento.
+- **Escalado SymLog y Entrenamiento en Imaginación**:
+  Transforma señales dispares mediante $\text{symlog}(x) = \text{sign}(x) \ln(|x| + 1)$ y optimiza Actor-Crítico sobre trayectorias latentes imaginadas de horizonte configurable ($\approx 15\text{–}25$ pasos).
+- **Behavior Cloning Supervisado (`train_bc_step`)**:
+  Entrena simultáneamente el World Model sobre demostraciones expertas y el Actor mediante máxima verosimilitud negativa (`-actor_dist.log_prob(target_actions)`) sobre rasgos latentes desacoplados.
 
 ---
 
 ### 2.3. Sistema de Currículo Progresivo
 
-Definido en [curriculum.py](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/curriculum.py):
+Definido en [curriculum.py](../src/doom_agent/algorithms/dreamer/v3/curriculum.py):
 
-- **[Stage](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/curriculum.py#L13)**: Modela una etapa pedagógica con dificultad `doom_skill` (1-5), configuración de timesteps, penalizaciones de salud/munición y un umbral opcional `target_reward`.
-- **[Curriculum](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/curriculum.py#L33)**: Orquesta la progresión a través de etapas (por ejemplo, [DEATHMATCH_CURRICULUM](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/curriculum.py#L44)):
+- **[Stage](../src/doom_agent/algorithms/dreamer/v3/curriculum.py)**: Modela una etapa pedagógica con dificultad `doom_skill` (1-5), configuración de timesteps, penalizaciones de salud/munición y un umbral opcional `target_reward`.
+- **[Curriculum](../src/doom_agent/algorithms/dreamer/v3/curriculum.py)**: Orquesta la progresión a través de etapas (por ejemplo, `DEATHMATCH_CURRICULUM`):
   1. `skill2_warmup`: Dificultad baja, exploración libre y fijación del World Model.
   2. `skill3_intermediate`: Penalización de hambre leve y mayor agresividad de bots.
   3. `skill4_advanced`: Penalizaciones severas por consumo ineficiente de recursos.
@@ -108,16 +111,16 @@ sequenceDiagram
     end
 ```
 
-El módulo [OfflineDoomDataset](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/data/dataset.py#L9) proporciona un `IterableDataset` de PyTorch que lee secuencias temporales completas desde el disco de forma eficiente sin saturar la RAM.
+El módulo [OfflineDoomDataset](../src/doom_agent/data/dataset.py) proporciona un `IterableDataset` de PyTorch que lee chunks `.npz` desde disco, traduce vectores multi-botón de 7 bits al índice discreto exacto/más cercano de `UNIVERSAL_ACTION_VECTORS` y deriva los marcadores `is_first` a partir de todas las fronteras `dones`.
 
 ---
 
 ## 3. Patrones de Diseño de Software Aplicados
 
 1. **Adapter Pattern**:
-   - [DreamerV3Agent](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/agent.py#L61) adapta la API externa de NM512 al estándar del proyecto.
-   - [ArnoldAdapter](file:///home/darkstar/Workspace/ai/rl/doom-agent/scripts/arnold_adapter.py), [DFPAdapter](file:///home/darkstar/Workspace/ai/rl/doom-agent/scripts/dfp_adapter.py) y [SampleFactoryAdapter](file:///home/darkstar/Workspace/ai/rl/doom-agent/scripts/sf_adapter.py) normalizan agentes heredados y frameworks externos para que compartan la interfaz común de inferencia `act(obs) -> action`.
+   - [DreamerV3Agent](../src/doom_agent/algorithms/dreamer/v3/agent.py) adapta `nm512_dreamer` al estándar del proyecto.
+   - [DreamerV3Adapter](../scripts/dreamer_adapter.py), [ArnoldAdapter](../scripts/arnold_adapter.py), [DFPAdapter](../scripts/dfp_adapter.py) y [SampleFactoryAdapter](../scripts/sf_adapter.py) normalizan todos los agentes bajo la interfaz común `select_action(obs, health, ammo, frags) -> universal_7_buttons`.
 2. **Strategy Pattern**:
-   - Los conjuntos de botones y acciones ([get_action_set](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/train.py#L45)) se seleccionan dinámicamente según el escenario activo (*deadly corridor*, *defend the center*, *deathmatch*).
+   - Los conjuntos de botones y sus permutaciones de simetría se seleccionan dinámicamente según el escenario activo (*deadly corridor*, *defend the center*, *deathmatch*).
 3. **Observer / Callback Pattern**:
-   - Los callbacks desacoplados en [src/doom_agent/algorithms/dreamer/v3/callbacks](file:///home/darkstar/Workspace/ai/rl/doom-agent/src/doom_agent/algorithms/dreamer/v3/callbacks) gestionan checkpoints, evaluación periódica, volcado de vídeos reales y renderizado de vídeos imaginados por el World Model sin contaminar el bucle principal.
+   - Los callbacks desacoplados en [callbacks/](../src/doom_agent/algorithms/dreamer/v3/callbacks) gestionan checkpoints, evaluación periódica con estado aislado, métricas locales/TensorBoard/W&B y videos reales e imaginados por el World Model.

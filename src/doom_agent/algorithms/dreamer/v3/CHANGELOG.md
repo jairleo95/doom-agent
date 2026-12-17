@@ -140,3 +140,22 @@ Este documento detalla todas las mejoras y correcciones realizadas en la impleme
 ### [Fix] Auto-Detección de Arquitectura en Visualizador
 *   **Cambio**: `visualize.py` ahora escanea el `state_dict` para detectar automáticamente el tamaño del RSSM (`dyn_deter`).
 *   **Por qué**: Permite visualizar modelos escalados (1024 unidades) y modelos estándar (512 unidades) con el mismo script sin cambiar parámetros manuales.
+
+---
+
+## 9. Auditoría Integral de Correctitud, BC y Benchmarking
+
+### [Fix] `ReplayBuffer` Multi-Entorno Sin Interleaving
+*   **Cambio**: Reescritura de `replay_buffer.py` con buffers circulares separados por entorno `(n_envs, capacity_per_env, ...)` y `add(..., env_idx=i)`.
+*   **Por qué**: Con `n_envs > 1`, insertar pasos intercalados en un buffer lineal provocaba que cada secuencia mezclara frames de distintos entornos y cruzara el puntero circular al llenarse, degradando el RSSM.
+
+### [Fix] Actor Discreto Nativo (`onehot` + `reinforce`) y Aislamiento de `eval_state`
+*   **Cambio**: Configuración explícita de `actor: {dist: onehot, std: none}` e `imag_gradient: reinforce` en `agent.py`, `dreamer_v3.yaml` y `h200.yaml`; separación de `train_state` y `eval_state`.
+*   **Por qué**: NM512 hereda por defecto la configuración continua de DMC (`normal` + `dynamics`). Además, `EvalCallback` y `VideoRecorderCallback` sobrescribían el estado RNN de entrenamiento durante la evaluación.
+
+### [Fix] Pipeline Real de *Behavior Cloning* y Acciones Canónicas
+*   **Cambio**: Creación de `doom_agent/common/actions.py`, mapeo vectorial de los 7 botones de Arnold a las 12 acciones universales, derivación completa de `is_first` desde `dones` en `OfflineDoomDataset`, y método supervisado `DreamerV3Agent.train_bc_step`.
+*   **Por qué**: `np.argmax` desalineaba las acciones de Arnold respecto a `universal_actions()`, ignoraba fronteras de episodio internas y `train_step` no optimizaba una pérdida supervisada de BC.
+
+### [Fix] Bucle de Entrenamiento, Callbacks, Configs y Adaptadores SOTA
+*   **Cambio**: Salida correcta del `while` en transición dinámica de currículo; triggers por umbral para checkpoints y videos; `seed_everything` y `obs_shape` propagados; `GameVariable` por nombre y `ammo_consumed` real en `DoomDreamerEnv`; `ImaginationVideoCallback` conectado a `predict_imagination_video`; `MetricsCallback` independiente de W&B y con batching; `# @package _global_` en `rtx5090.yaml`; parche versionado `patches/nm512_dreamer.patch` en `setup_cloud.sh`; `DreamerV3Adapter` real y `SampleFactoryAdapter` corregido a 6 ramas + LSTM `2 * rnn_size`; `pyproject.toml` añadido.
