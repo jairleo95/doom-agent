@@ -15,7 +15,12 @@ current_dir = Path(__file__).resolve().parent
 sys.path.append(str(current_dir))
 
 from doom_agent.algorithms.dreamer.v3.replay_buffer import ReplayBuffer
-from doom_agent.algorithms.dreamer.v3.callbacks import MetricsCallback, ImaginationVideoCallback
+from doom_agent.algorithms.dreamer.v3.callbacks import (
+    MetricsCallback,
+    ImaginationVideoCallback,
+    VideoRecorderCallback,
+)
+from doom_agent.algorithms.dreamer.v3.doom_envs import defend_actions
 from doom_agent.algorithms.dreamer.v3.train import flip_actions
 
 class TestAdvancedFeatures(unittest.TestCase):
@@ -63,33 +68,107 @@ class TestAdvancedFeatures(unittest.TestCase):
         flipped = flip_actions(a)
         torch.testing.assert_close(flipped, expected)
 
+        # Scenario-aware flip for defend_the_center (0:TL, 1:TR, 2:ATK, 3:NOOP)
+        defend_a = torch.tensor([0, 1, 2, 3])
+        defend_expected = torch.tensor([1, 0, 2, 3])
+        torch.testing.assert_close(
+            flip_actions(defend_a, action_table=defend_actions()), defend_expected
+        )
+
+    def test_replay_buffer_multi_env_no_interleaving_and_ring_wrap(self):
+        """Sequences must stay within a single env and remain strictly chronological after wrap-around."""
+        n_envs = 4
+        seq_len = 5
+        capacity_per_env = 10
+        buf = ReplayBuffer(
+            capacity=n_envs * capacity_per_env,
+            sequence_length=seq_len,
+            obs_shape=(2, 2, 1),
+            n_envs=n_envs,
+        )
+
+        # Write 17 steps per env (wraps ring buffer beyond capacity_per_env=10).
+        # Encode env_idx in obs[0,0,0] and step t in reward.
+        for t in range(17):
+            for env_idx in range(n_envs):
+                obs = np.full((2, 2, 1), env_idx, dtype=np.uint8)
+                buf.add(obs, action=env_idx, reward=float(t), done=0.0, is_first=(t == 0), env_idx=env_idx)
+
+        batch = buf.sample(batch_size=64)
+        self.assertIsNotNone(batch)
+        obs_b = batch['obs'].numpy()       # (B, T, 2, 2, 1)
+        rew_b = batch['reward'].numpy()    # (B, T)
+
+        for b in range(64):
+            # All frames in a sequence must belong to the same environment
+            env_ids = obs_b[b, :, 0, 0, 0]
+            self.assertTrue(np.all(env_ids == env_ids[0]), f"Interleaved envs in sequence: {env_ids}")
+            # Timesteps must increase strictly by +1 (no circular wrap discontinuity)
+            diffs = np.diff(rew_b[b])
+            np.testing.assert_array_equal(diffs, np.ones(seq_len - 1, dtype=np.float32))
+
+    def test_video_recorder_threshold_trigger_with_parallel_steps(self):
+        """VideoRecorderCallback triggers even when n_envs does not divide render_freq."""
+        cb = VideoRecorderCallback(
+            eval_env=MagicMock(),
+            agent=MagicMock(),
+            save_path="test_videos",
+            render_freq=50_000,
+        )
+        triggered_steps = [s for s in range(12, 110_000, 12) if cb.should_record(s)]
+        self.assertEqual(len(triggered_steps), 2)
+        self.assertGreaterEqual(triggered_steps[0], 50_000)
+        self.assertLess(triggered_steps[0], 50_012)
+        self.assertGreaterEqual(triggered_steps[1], 100_000)
+
     def test_metrics_callback_detailed(self):
-        """Test that MetricsCallback logs gameplay-specific metrics."""
-        # Need to patch the class where it's imported in the metrics module
+        """MetricsCallback logs gameplay & NM512 losses locally without W&B and batches W&B logs."""
+        import tempfile
         patch_target = 'doom_agent.algorithms.dreamer.v3.callbacks.metrics.SummaryWriter'
-        with patch(patch_target) as mock_writer_class:
+        with tempfile.TemporaryDirectory() as tmpdir, patch(patch_target) as mock_writer_class:
             mock_writer = mock_writer_class.return_value
-            callback = MetricsCallback(log_path="test_logs")
+            callback = MetricsCallback(log_path=tmpdir)
             
-            info = {'frags': 10, 'health': 80, 'ammo': 50}
+            info = {'frags': 10, 'health': 80, 'ammo': 50, 'ammo_consumed': 12}
             callback.log_episode(1, 100.0, 200, 10.5, step=1000, info=info)
             
-            # Check if add_scalar was called for gameplay metrics
             calls = [call[0][0] for call in mock_writer.add_scalar.call_args_list]
             self.assertIn('gameplay/frags', calls)
             self.assertIn('gameplay/health_remaining', calls)
+            self.assertIn('gameplay/ammo_remaining', calls)
             self.assertIn('gameplay/ammo_consumed', calls)
+            # Stored locally even when wandb is inactive
+            self.assertEqual(callback.metrics['frags'], [10])
+            self.assertEqual(callback.metrics['health'], [80])
+            self.assertEqual(callback.metrics['ammo'], [50])
+            self.assertEqual(callback.metrics['ammo_consumed'], [12])
+
+            # NM512 loss keys populate JSON lists and batch into a single wandb.log call
+            with patch('doom_agent.algorithms.dreamer.v3.callbacks.metrics.wandb') as mock_wb:
+                mock_wb.run = MagicMock()
+                callback.log_training(1000, model_loss=1.5, actor_loss=-0.3, value_loss=0.8, fps=42.0)
+                self.assertEqual(callback.metrics['world_model_losses'], [1.5])
+                self.assertEqual(callback.metrics['actor_losses'], [-0.3])
+                self.assertEqual(callback.metrics['critic_losses'], [0.8])
+                self.assertEqual(mock_wb.log.call_count, 1)
 
     def test_imagination_callback(self):
-        """Test ImaginationVideoCallback initialization and should_render."""
+        """ImaginationVideoCallback logs Truth/Pred/Error videos via predict_imagination_video."""
+        import tempfile
         agent = MagicMock()
-        log_dir = "test_imag_logs"
-        callback = ImaginationVideoCallback(agent, log_dir, render_freq=100)
-        
-        # should_render now just checks if render_freq > 0 (caller manages frequency)
-        self.assertTrue(callback.should_render(100))
-        self.assertTrue(callback.should_render(50)) 
-        self.assertTrue(callback.should_render(200))
+        agent.predict_imagination_video.return_value = torch.rand((2, 8, 64 * 3, 64, 3))
+        with tempfile.TemporaryDirectory() as tmpdir, patch(
+            'doom_agent.algorithms.dreamer.v3.callbacks.imagination.SummaryWriter'
+        ) as mock_writer_cls:
+            mock_writer = mock_writer_cls.return_value
+            callback = ImaginationVideoCallback(agent, tmpdir, render_freq=100)
+            self.assertTrue(callback.should_render(100))
+            callback.record_imagination(100, batch={})
+            mock_writer.add_video.assert_called_once()
+            logged_tensor = mock_writer.add_video.call_args[0][1]
+            self.assertEqual(tuple(logged_tensor.shape), (1, 8, 3, 64 * 3, 64))
+            callback.close()
+            mock_writer.close.assert_called_once()
 
     def test_dynamic_transition_logic(self):
         """Test the logic of dynamic transitions (Auto-Curriculum)."""

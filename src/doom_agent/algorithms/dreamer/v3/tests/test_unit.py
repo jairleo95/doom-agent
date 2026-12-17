@@ -57,11 +57,69 @@ class TestDreamerV3Agent(unittest.TestCase):
         shutil.rmtree(self.test_dir)
         
     def test_agent_initialization(self):
-        """Test that the agent initializes correctly with config."""
+        """Test that the agent initializes correctly with discrete ViZDoom defaults."""
         agent = DreamerV3Agent(self.config, run_dir=self.test_dir)
         self.assertIsNotNone(agent.agent)
         self.assertEqual(agent.device, torch.device('cpu'))
         self.assertEqual(agent.config.logdir, str(self.run_dir))
+        self.assertEqual(agent.config.actor.dist, 'onehot')
+        self.assertEqual(agent.config.actor.std, 'none')
+        self.assertEqual(agent.config.imag_gradient, 'reinforce')
+
+    def test_eval_state_isolated_from_train_state(self):
+        """Evaluation inference must not reset or overwrite parallel training RNN state."""
+        agent = DreamerV3Agent(self.config, run_dir=self.test_dir)
+        obs_batch = np.random.randint(0, 255, (4, 64, 64, 1), dtype=np.uint8)
+        agent.select_action(obs_batch, eval_mode=False, is_first=[True] * 4)
+
+        train_deter_before = agent.train_state[0]['deter'].clone()
+        self.assertEqual(train_deter_before.shape[0], 4)
+
+        # Run single-env deterministic evaluation and reset eval state
+        single_obs = np.random.randint(0, 255, (64, 64, 1), dtype=np.uint8)
+        agent.reset_state(eval_mode=True)
+        agent.select_action(single_obs, eval_mode=True, is_first=True)
+        self.assertEqual(agent.eval_state[0]['deter'].shape[0], 1)
+
+        # Parallel training state must remain intact
+        self.assertIsNotNone(agent.train_state)
+        self.assertEqual(agent.train_state[0]['deter'].shape[0], 4)
+        torch.testing.assert_close(agent.train_state[0]['deter'], train_deter_before)
+
+    def test_train_bc_step(self):
+        """Supervised BC pre-training updates world model and actor and reports BC metrics."""
+        agent = DreamerV3Agent(self.config, run_dir=self.test_dir)
+        batch = {
+            'obs': torch.randint(0, 255, (2, 5, 64, 64, 1), dtype=torch.uint8),
+            'action': torch.randint(0, 4, (2, 5)),
+            'reward': torch.rand((2, 5)),
+            'done': torch.zeros((2, 5)),
+            'is_first': torch.zeros((2, 5)),
+        }
+        metrics = agent.train_bc_step(batch)
+        self.assertIn('bc_loss', metrics)
+        self.assertIn('bc_accuracy', metrics)
+        self.assertIn('total_loss', metrics)
+        self.assertGreaterEqual(metrics['bc_loss'], 0.0)
+        self.assertTrue(0.0 <= metrics['bc_accuracy'] <= 1.0)
+
+    def test_predict_imagination_video(self):
+        """World Model video_pred works on ReplayBuffer batches and restores training mode."""
+        agent = DreamerV3Agent(self.config, run_dir=self.test_dir)
+        agent._raw_agent._wm.train()
+        batch = {
+            'obs': torch.randint(0, 255, (2, 8, 64, 64, 1), dtype=torch.uint8),
+            'action': torch.randint(0, 4, (2, 8)),
+            'reward': torch.rand((2, 8)),
+            'done': torch.zeros((2, 8)),
+            'is_first': torch.zeros((2, 8)),
+        }
+        video = agent.predict_imagination_video(batch)
+        # (B, T, H*3, W, C) in [0, 1]
+        self.assertEqual(video.shape, (2, 8, 64 * 3, 64, 1))
+        self.assertGreaterEqual(float(video.min()), 0.0)
+        self.assertLessEqual(float(video.max()), 1.0)
+        self.assertTrue(agent._raw_agent._wm.training)
         
     def test_select_action(self):
         """Test action selection from observation."""
