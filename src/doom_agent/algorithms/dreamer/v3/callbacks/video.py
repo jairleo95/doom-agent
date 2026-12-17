@@ -39,11 +39,18 @@ class VideoRecorderCallback:
         self.n_eval_episodes = n_eval_episodes
         self.deterministic = deterministic
         self.fps = fps
+        self._last_recorded_step = 0
 
         os.makedirs(save_path, exist_ok=True)
 
     def should_record(self, global_step: int) -> bool:
-        return self.render_freq and self.render_freq > 0 and global_step % self.render_freq == 0
+        """Trigger whenever `global_step` crosses the next `render_freq` threshold."""
+        if not self.render_freq or self.render_freq <= 0:
+            return False
+        if global_step >= self._last_recorded_step + self.render_freq:
+            self._last_recorded_step = global_step
+            return True
+        return False
 
     def _obs_to_frame(self, obs: np.ndarray) -> np.ndarray:
         # Use cached high-res render if available, otherwise fallback to observation
@@ -71,8 +78,9 @@ class VideoRecorderCallback:
         frames = []
         for _ in range(self.n_eval_episodes):
             obs = self.eval_env.reset()
-            self.agent.reset_state()
+            self.agent.reset_state(eval_mode=True)
             done = False
+            step_idx = 0
 
             while not done:
                 # Ensure we have a clean copy for the list
@@ -81,8 +89,11 @@ class VideoRecorderCallback:
                     frame = frame.copy()
                 frames.append(frame)
                 
-                action = self.agent.select_action(obs, eval_mode=True)
+                action = self.agent.select_action(
+                    obs, eval_mode=True, is_first=(step_idx == 0)
+                )
                 obs, reward, done, info = self.eval_env.step(action)
+                step_idx += 1
 
         if frames:
             save_file = os.path.join(self.save_path, f"{self.name_prefix}{suffix}.gif")

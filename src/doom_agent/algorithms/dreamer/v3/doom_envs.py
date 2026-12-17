@@ -10,6 +10,7 @@ from vizdoom import DoomGame, Mode, ScreenFormat, ScreenResolution, Button, Game
 from collections import deque
 
 from doom_agent.paths import scenario_path
+from doom_agent.common.actions import UNIVERSAL_ACTION_VECTORS
 
 
 def robust_transpose(frame):
@@ -105,21 +106,7 @@ def universal_actions():
     Universal 12-action set based on UNIVERSAL_BUTTONS.
     Indices: FWD(0), BWD(1), L(2), R(3), TL(4), TR(5), ATK(6)
     """
-    # 0=FWD, 1=BWD, 2=MV_L, 3=MV_R, 4=TN_L, 5=TN_R, 6=ATK
-    return [
-        [1, 0, 0, 0, 0, 0, 0],  # 0: forward
-        [0, 0, 0, 0, 0, 0, 1],  # 1: attack
-        [1, 0, 0, 0, 0, 0, 1],  # 2: forward + attack
-        [0, 0, 0, 0, 1, 0, 0],  # 3: turn left
-        [0, 0, 0, 0, 0, 1, 0],  # 4: turn right
-        [0, 0, 0, 0, 1, 0, 1],  # 5: turn left + attack
-        [0, 0, 0, 0, 0, 1, 1],  # 6: turn right + attack
-        [0, 0, 1, 0, 0, 0, 0],  # 7: strafe left
-        [0, 0, 0, 1, 0, 0, 0],  # 8: strafe right
-        [0, 1, 0, 0, 0, 0, 0],  # 9: backward
-        [1, 0, 0, 0, 1, 0, 0],  # 10: forward + turn left
-        [1, 0, 0, 0, 0, 1, 0],  # 11: forward + turn right
-    ]
+    return [list(action) for action in UNIVERSAL_ACTION_VECTORS]
 
 
 class DoomDreamerEnv:
@@ -196,35 +183,57 @@ class DoomDreamerEnv:
                 else:
                     self.button_map.append(None)
         
+        # Map game variable names to their indices in state.game_variables
+        avail_vars = list(self.game.get_available_game_variables())
+        self._var_index = {var: idx for idx, var in enumerate(avail_vars)}
+        self._frag_idx = self._first_var_index(GameVariable.KILLCOUNT, GameVariable.FRAGCOUNT)
+        self._ammo_idx = self._first_var_index(GameVariable.AMMO2, GameVariable.SELECTED_WEAPON_AMMO)
+        self._health_idx = self._first_var_index(GameVariable.HEALTH)
+        self._pos_x_idx = self._first_var_index(GameVariable.POSITION_X)
+        self._pos_y_idx = self._first_var_index(GameVariable.POSITION_Y)
+
         # Track game variables for reward shaping
-        self.last_frag_count = 0
+        self.last_frag_count = 0.0
         self.last_health = 100.0
         self.last_ammo = 0.0
+        self.episode_ammo_consumed = 0.0
         self.last_x = 0.0
         self.last_y = 0.0
         
         # History for stagnation detection and net displacement
         self.pos_history = deque(maxlen=20)
         self.stagnation_penalty = 0.1
+
+    def _first_var_index(self, *candidates):
+        for var in candidates:
+            if var in self._var_index:
+                return self._var_index[var]
+        return None
+
+    @staticmethod
+    def _read_var(game_variables, idx, default):
+        if idx is not None and idx < len(game_variables):
+            return float(game_variables[idx])
+        return default
         
     def reset(self):
         """Reset environment and return initial observation."""
         self.game.new_episode()
-        self.last_frag_count = 0
+        self.last_frag_count = 0.0
         self.last_health = 100.0
         self.last_ammo = 0.0
+        self.episode_ammo_consumed = 0.0
         self.pos_history.clear()
         
         state = self.game.get_state()
-        if state and len(state.game_variables) >= 3:
-            self.last_frag_count = state.game_variables[0]
-            self.last_ammo = state.game_variables[1]
-            self.last_health = state.game_variables[2]
-            
-            # Position variables are added after the standard ones
-            if len(state.game_variables) >= 5:
-                self.last_x = state.game_variables[3]
-                self.last_y = state.game_variables[4]
+        if state and state.game_variables is not None:
+            gv = state.game_variables
+            self.last_frag_count = self._read_var(gv, self._frag_idx, 0.0)
+            self.last_ammo = self._read_var(gv, self._ammo_idx, 0.0)
+            self.last_health = self._read_var(gv, self._health_idx, 100.0)
+            if self._pos_x_idx is not None and self._pos_y_idx is not None:
+                self.last_x = self._read_var(gv, self._pos_x_idx, 0.0)
+                self.last_y = self._read_var(gv, self._pos_y_idx, 0.0)
                 self.pos_history.append((self.last_x, self.last_y))
             
         # Cache color high-res version for video recorder
@@ -264,33 +273,34 @@ class DoomDreamerEnv:
                 self.last_high_res_render = robust_transpose(state.screen_buffer)
             
             # 3. State update & Reward shaping
-            if state and len(state.game_variables) >= 3:
-                # Basic variables
-                frag_count = state.game_variables[0]
-                ammo = state.game_variables[1]
-                health = state.game_variables[2]
+            if state and state.game_variables is not None:
+                gv = state.game_variables
+                frag_count = self._read_var(gv, self._frag_idx, self.last_frag_count)
+                ammo = self._read_var(gv, self._ammo_idx, self.last_ammo)
+                health = self._read_var(gv, self._health_idx, self.last_health)
                 
                 # Frag bonus
                 if frag_count > self.last_frag_count:
                     reward += (frag_count - self.last_frag_count) * self.frag_bonus
                 
-                # Ammo penalty
+                # Ammo consumption & penalty
                 if ammo < self.last_ammo:
-                    reward -= (self.last_ammo - ammo) * self.ammo_penalty
+                    used = self.last_ammo - ammo
+                    self.episode_ammo_consumed += used
+                    reward -= used * self.ammo_penalty
                 
                 # Health penalty
                 if health < self.last_health:
                     reward -= (self.last_health - health) * self.health_penalty
                 
-                # Update last state
                 self.last_frag_count = frag_count
                 self.last_ammo = ammo
                 self.last_health = health
 
                 # Movement reward (Anti-camping & Anti-stuck)
-                if len(state.game_variables) >= 5:
-                    x = state.game_variables[3]
-                    y = state.game_variables[4]
+                if self._pos_x_idx is not None and self._pos_y_idx is not None:
+                    x = self._read_var(gv, self._pos_x_idx, self.last_x)
+                    y = self._read_var(gv, self._pos_y_idx, self.last_y)
                     
                     if len(self.pos_history) == self.pos_history.maxlen:
                         old_x, old_y = self.pos_history[0]
@@ -312,6 +322,7 @@ class DoomDreamerEnv:
         info = {
             'health': self.last_health,
             'ammo': self.last_ammo,
+            'ammo_consumed': self.episode_ammo_consumed,
             'frags': self.last_frag_count,
             'pos_x': self.last_x,
             'pos_y': self.last_y

@@ -66,19 +66,21 @@ def main():
     
     actions = get_action_set(args.scenario)
     
-    # Load checkpoint to detect obs_shape
+    # Load checkpoint to auto-detect architecture
     print(f"Loading checkpoint from {checkpoint_path}...")
-    checkpoint = torch.load(checkpoint_path, map_location='cpu')
-    state_dict = checkpoint.get('agent_state_dict', checkpoint)
+    checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
+    state_dict = (
+        checkpoint['agent_state_dict']
+        if isinstance(checkpoint, dict) and 'agent_state_dict' in checkpoint
+        else checkpoint
+    )
+    clean_sd = {k.replace("_orig_mod.", ""): v for k, v in state_dict.items()}
     
     # Auto-detect if it's grayscale (1 channel) or color (3 channels)
-    # Match the key from the error: _wm.encoder._cnn.layers.0.weight
-    # We look for any key that looks like the first layer of the encoder
     detected_channels = 1
-    for key in state_dict.keys():
+    for key, tensor in clean_sd.items():
         if 'encoder._cnn.layers.0.weight' in key:
-            shape = state_dict[key].shape
-            detected_channels = shape[1] # [out_channels, in_channels, k, k]
+            detected_channels = int(tensor.shape[1])
             break
             
     print(f"Detected {detected_channels} input channels in checkpoint.")
@@ -94,15 +96,20 @@ def main():
         obs_shape=detected_obs_shape
     )
     
-    # Auto-detect architectural scaling
+    # Auto-detect architectural scaling & legacy actor distribution
     detected_dyn_deter = 512
-    for key in state_dict.keys():
+    for key, tensor in clean_sd.items():
         if 'dynamics.W' in key:
-            # W shape is [1, dyn_deter]
-            detected_dyn_deter = state_dict[key].shape[1]
+            detected_dyn_deter = int(tensor.shape[1])
             break
-    
-    print(f"Detected dyn_deter={detected_dyn_deter} from checkpoint.")
+
+    has_std_layer = any(k.endswith('_task_behavior.actor.std_layer.weight') for k in clean_sd)
+    actor_cfg = (
+        {'dist': 'normal', 'std': 'learned'}
+        if has_std_layer
+        else {'dist': 'onehot', 'std': 'none'}
+    )
+    print(f"Detected dyn_deter={detected_dyn_deter}, actor.dist={actor_cfg['dist']} from checkpoint.")
 
     # Initialize Agent with detected shape
     agent_config = {
@@ -110,6 +117,7 @@ def main():
         'action_dim': len(actions),
         'obs_shape': detected_obs_shape,
         'dyn_deter': detected_dyn_deter,
+        'actor': actor_cfg,
         'compile': False,
     }
     

@@ -1,6 +1,7 @@
 import os
 import json
 import csv
+import random
 import time
 import sys
 from pathlib import Path
@@ -27,6 +28,7 @@ os.environ['SDL_AUDIODRIVER'] = 'dummy'
 os.environ['ALSOFT_DRIVERS'] = 'null'
 
 from doom_agent.algorithms.dreamer.v3.agent import DreamerV3Agent
+from doom_agent.common.actions import build_horizontal_flip_map
 from doom_agent.algorithms.dreamer.v3.doom_envs import (
     DoomDreamerEnv, deathmatch_actions, deadly_corridor_actions, defend_actions, universal_actions
 )
@@ -55,19 +57,21 @@ def get_action_set(scenario):
     else:
         return universal_actions()
 
-def flip_actions(actions_tensor):
-    """Flip actions for horizontal symmetry (universal_actions set)."""
-    # Mapping for universal_actions (indices: TL=4, TR=5, SL=2, SR=3 in universal but we mapped them differently in get_action_set)
-    # Universal set indices: 3:TL, 4:TR, 5:TL+ATK, 6:TR+ATK, 7:SL, 8:SR, 10:FWD+TL, 11:FWD+TR
-    flip_map = {3: 4, 4: 3, 5: 6, 6: 5, 7: 8, 8: 7, 10: 11, 11: 10}
-    
-    # Create a lookup tensor for efficient mapping
-    max_act = int(actions_tensor.max().item()) if actions_tensor.numel() > 0 else 12
-    lookup = torch.arange(max(max_act + 1, 12), device=actions_tensor.device)
-    for k, v in flip_map.items():
-        if k < len(lookup):
-            lookup[k] = v
-            
+CHECKPOINT_INTERVAL_STEPS = 50_000
+
+
+def flip_actions(actions_tensor, action_table=None):
+    """Flip action indices for horizontal symmetry according to `action_table`."""
+    flip_map = build_horizontal_flip_map(action_table)
+    if not flip_map:
+        return actions_tensor
+
+    max_act = int(actions_tensor.max().item()) if actions_tensor.numel() > 0 else 0
+    table_size = max(max_act + 1, max(flip_map.keys()) + 1, max(flip_map.values()) + 1)
+    lookup = torch.arange(table_size, device=actions_tensor.device)
+    for src_idx, dst_idx in flip_map.items():
+        lookup[src_idx] = dst_idx
+
     return lookup[actions_tensor]
 
 def format_time(seconds):
@@ -93,7 +97,16 @@ def save_config(cfg, curriculum: Curriculum, log_dir: Path):
     with open(log_dir / "config.json", "w") as f:
         json.dump(config, f, indent=4)
 
-def make_env(idx, scenario_cfg, actions, stage_config, visualize=False):
+def seed_everything(seed: int) -> None:
+    """Seed Python, NumPy, and PyTorch RNGs for reproducible training runs."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def make_env(idx, scenario_cfg, actions, stage_config, obs_shape=(64, 64, 3), visualize=False):
     """Top-level factory for pickling reliability."""
     return DoomDreamerEnv(
         scenario=scenario_cfg,
@@ -106,7 +119,7 @@ def make_env(idx, scenario_cfg, actions, stage_config, visualize=False):
         ammo_penalty=stage_config.ammo_penalty,
         frag_bonus=stage_config.frag_bonus,
         movement_reward=getattr(stage_config, 'movement_reward', 0.0),
-        obs_shape=(64, 64, 3)
+        obs_shape=tuple(obs_shape),
     )
 
 def update_manifest(run_id, cfg, curriculum_name, log_dir):
@@ -144,6 +157,8 @@ def save_wandb_artifact(file_path, artifact_name, artifact_type, description=Non
 
 @hydra.main(version_base=None, config_path="conf", config_name="config")
 def train_hydra(cfg: DictConfig):
+    seed_everything(int(cfg.seed))
+
     # Select Curriculum from Hydra config
     stages = []
     for s_cfg in cfg.scenario.curriculum.stages:
@@ -234,11 +249,12 @@ def train_hydra(cfg: DictConfig):
         print(f"Loading checkpoint from: {cfg.resume}")
         agent.load(cfg.resume)
         
-    # Replay Buffer
+    # Replay Buffer (per-environment ring buffers prevent trajectory interleaving)
     replay_buffer = ReplayBuffer(
         capacity=cfg.agent.get('buffer_capacity', 1_000_000),
         sequence_length=agent_config['batch_length'],
-        obs_shape=tuple(agent_config['obs_shape'])
+        obs_shape=tuple(agent_config['obs_shape']),
+        n_envs=cfg.agent.n_envs,
     )
 
     # ---------------------------------------------------------
@@ -260,7 +276,8 @@ def train_hydra(cfg: DictConfig):
             bc_dataset = OfflineDoomDataset(
                 data_dir=pretrain_path,
                 seq_length=cfg.agent.batch_length,
-                action_dim=len(actions)
+                action_dim=len(actions),
+                action_table=actions,
             )
             
             # Create Loader
@@ -281,12 +298,16 @@ def train_hydra(cfg: DictConfig):
                     bc_iter = iter(bc_loader)
                     batch = next(bc_iter)
                 
-                # Train step (Offline)
-                # DreamerV3Agent.train_step handles device transfer
-                metrics = agent.train_step(batch)
+                # Supervised Behavior Cloning + World Model pre-training step
+                metrics = agent.train_bc_step(batch)
                 
                 if i % 100 == 0:
-                    print(f"   [Pretrain] Step {i}/{pretrain_steps} | Loss: {metrics.get('total_loss', 'N/A')}")
+                    print(
+                        f"   [Pretrain] Step {i}/{pretrain_steps} | "
+                        f"Total Loss: {metrics.get('total_loss', 'N/A'):.4f} | "
+                        f"BC Loss: {metrics.get('bc_loss', 'N/A'):.4f} | "
+                        f"BC Acc: {metrics.get('bc_accuracy', 0.0):.2%}"
+                    )
                     
             print("✅ Pre-training Complete. Agent initialized with expert behavior.")
             
@@ -315,16 +336,23 @@ def train_hydra(cfg: DictConfig):
         
         # Envs for Stage
         scenario_cfg = stage.scenario or curriculum.scenario
+        env_obs_shape = tuple(agent_config['obs_shape'])
         
         if cfg.agent.n_envs > 1:
             print(f"Initializing {cfg.agent.n_envs} parallel environments...")
             from doom_agent.algorithms.dreamer.v3.parallel_fix import Parallel
             from functools import partial
-            train_envs = [Parallel(partial(make_env, i, scenario_cfg, actions, stage, cfg.visualize), "process") for i in range(cfg.agent.n_envs)]
+            train_envs = [
+                Parallel(
+                    partial(make_env, i, scenario_cfg, actions, stage, env_obs_shape, cfg.visualize),
+                    "process",
+                )
+                for i in range(cfg.agent.n_envs)
+            ]
         else:
             print("Initializing single environment (Check hardware config if this is unexpected!)")
             from doom_agent.algorithms.dreamer.v3.parallel_fix import Damy
-            train_envs = [Damy(make_env(0, scenario_cfg, actions, stage, cfg.visualize))]
+            train_envs = [Damy(make_env(0, scenario_cfg, actions, stage, env_obs_shape, cfg.visualize))]
         
         eval_env = DoomDreamerEnv(
             scenario=scenario_cfg,
@@ -337,7 +365,7 @@ def train_hydra(cfg: DictConfig):
             ammo_penalty=stage.ammo_penalty,
             frag_bonus=stage.frag_bonus,
             movement_reward=getattr(stage, 'movement_reward', 0.0),
-            obs_shape=(64, 64, 3)
+            obs_shape=env_obs_shape,
         )
         
         # Callbacks
@@ -387,7 +415,9 @@ def train_hydra(cfg: DictConfig):
                 step_results = [e.step(a)() for e, a in zip(train_envs, actions_vec)]
                 
                 for i, (next_obs, reward, done, info) in enumerate(step_results):
-                    replay_buffer.add(obs_list[i], actions_vec[i], reward, float(done), is_first_list[i])
+                    replay_buffer.add(
+                        obs_list[i], actions_vec[i], reward, float(done), is_first_list[i], env_idx=i
+                    )
                     obs_list[i] = next_obs
                     is_first_list[i] = done
                     if done:
@@ -449,7 +479,8 @@ def train_hydra(cfg: DictConfig):
                     do_flip = (np.random.random() < 0.5) if cfg.agent.get('symmetry', True) else False
                     batch = replay_buffer.sample(cfg.agent.batch_size, horizontal_flip=do_flip)
                     if batch:
-                        if do_flip: batch['action'] = flip_actions(batch['action'])
+                        if do_flip:
+                            batch['action'] = flip_actions(batch['action'], action_table=actions)
                         train_metrics = agent.train_step(batch) # GPU Bound
                         
                         if imag_video_rec and global_step >= last_imag_log_step + imag_video_rec.render_freq:
@@ -469,8 +500,11 @@ def train_hydra(cfg: DictConfig):
             step_results = [f() for f in step_futures]
             
             # Process results from the steps just finished
+            stage_completed = False
             for i, (next_obs, reward, done, info) in enumerate(step_results):
-                replay_buffer.add(obs_list[i], actions_vec[i], reward, float(done), is_first_list[i])
+                replay_buffer.add(
+                    obs_list[i], actions_vec[i], reward, float(done), is_first_list[i], env_idx=i
+                )
                 
                 env_episode_rewards[i] += reward
                 env_episode_lengths[i] += 1
@@ -490,9 +524,9 @@ def train_hydra(cfg: DictConfig):
                             'ammo': getattr(train_envs[i], 'last_ammo', 0)
                         }
                     
-                    if hasattr(info.get('frags'), '__call__'): info['frags'] = info['frags']()
-                    if hasattr(info['health'], '__call__'): info['health'] = info['health']()
-                    if hasattr(info['ammo'], '__call__'): info['ammo'] = info['ammo']()
+                    for key in ('frags', 'health', 'ammo'):
+                        if callable(info.get(key)):
+                            info[key] = info[key]()
                     
                     metrics_callback.log_episode(episode_count, env_episode_rewards[i], env_episode_lengths[i], ep_duration, step=global_step, info=info)
                     
@@ -521,15 +555,18 @@ def train_hydra(cfg: DictConfig):
                             
                         # Dynamic Transition Check
                         if stage.target_reward is not None and eval_results['mean_reward'] >= stage.target_reward:
-                            skipped = stage.timesteps - stage_step
+                            skipped = max(0, stage.timesteps - stage_step)
                             total_curriculum_steps -= skipped
                             print(f"\n>>> DYNAMIC TRANSITION! Reward {eval_results['mean_reward']:.1f} >= Target {stage.target_reward:.1f}. Skipping ~{skipped} steps.")
-                            break
+                            stage_completed = True
 
                     obs_list[i] = train_envs[i].reset()()
                     is_first_list[i] = True
                     env_episode_rewards[i], env_episode_lengths[i] = 0.0, 0
                     env_episode_start_times[i] = time.time()
+
+            if stage_completed:
+                break
             
             # ---------------------------------------------------------
             # 3. Start NEXT Collection Cycle (non-blocking start)
@@ -560,8 +597,9 @@ def train_hydra(cfg: DictConfig):
             if video_rec.should_record(global_step):
                 video_rec.record_video(suffix=f"_step_{global_step}")
                 
-            if global_step % 50_000 == 0:
+            if global_step >= last_save_step + CHECKPOINT_INTERVAL_STEPS:
                 agent.save(str(stage_ckpt_dir / f"dreamer_{stage.name}_{global_step}.pt"))
+                last_save_step = global_step
         
         # Stage Complete
         agent.save(str(stage_ckpt_dir / f"dreamer_{stage.name}_final.pt"))
@@ -570,6 +608,8 @@ def train_hydra(cfg: DictConfig):
         for e in train_envs: e.close()
         eval_env.close()
         metrics_callback.save()
+        metrics_callback.close()
+        imag_video_rec.close()
 
     if wandb and cfg.wandb.enabled:
         wandb.finish()

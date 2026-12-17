@@ -37,13 +37,15 @@ class EvalCallback:
         
         for _ in range(self.n_eval_episodes):
             obs = self.eval_env.reset()
-            self.agent.reset_state()
+            self.agent.reset_state(eval_mode=True)
             done = False
             episode_reward = 0
             episode_length = 0
             
             while not done:
-                action = self.agent.select_action(obs, eval_mode=True)
+                action = self.agent.select_action(
+                    obs, eval_mode=True, is_first=(episode_length == 0)
+                )
                 obs, reward, done, info = self.eval_env.step(action)
                 episode_reward += reward
                 episode_length += 1
