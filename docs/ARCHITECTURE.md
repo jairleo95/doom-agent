@@ -117,10 +117,12 @@ El módulo [OfflineDoomDataset](../src/doom_agent/data/dataset.py) proporciona u
 
 ## 3. Patrones de Diseño de Software Aplicados
 
-1. **Adapter Pattern**:
+1. **Adapter & Protocol Pattern ([BaseAgent](../src/doom_agent/core/interfaces.py))**:
    - [DreamerV3Agent](../src/doom_agent/algorithms/dreamer/v3/agent.py) adapta `nm512_dreamer` al estándar del proyecto.
-   - [DreamerV3Adapter](../scripts/dreamer_adapter.py), [ArnoldAdapter](../scripts/arnold_adapter.py), [DFPAdapter](../scripts/dfp_adapter.py) y [SampleFactoryAdapter](../scripts/sf_adapter.py) normalizan todos los agentes bajo la interfaz común `select_action(obs, health, ammo, frags) -> universal_7_buttons`.
-2. **Strategy Pattern**:
+   - [DreamerV3Adapter](../src/doom_agent/baselines/dreamer.py), [ArnoldAdapter](../src/doom_agent/baselines/arnold.py), [DFPAdapter](../src/doom_agent/baselines/dfp.py), [SampleFactoryAdapter](../src/doom_agent/baselines/sample_factory.py) y [RandomAdapter](../src/doom_agent/baselines/random_agent.py) implementan el protocolo `BaseAgent` (`select_action(obs, health, ammo, frags) -> universal_7_buttons` y `reset()`).
+2. **Single Responsibility (Pipeline de Entrenamiento)**:
+   - [train.py](../src/doom_agent/algorithms/dreamer/v3/train.py) actúa como entrypoint ligero de Hydra (`configs/`), delegando la lógica a [CheckpointManager](../src/doom_agent/algorithms/dreamer/v3/checkpoint_manager.py) (rotación automática `keep_last_k`), [BehaviorCloningPretrainer](../src/doom_agent/algorithms/dreamer/v3/pretrainer.py) y [DreamerV3Trainer](../src/doom_agent/algorithms/dreamer/v3/trainer.py).
+3. **Strategy Pattern**:
    - Los conjuntos de botones y sus permutaciones de simetría se seleccionan dinámicamente según el escenario activo (*deadly corridor*, *defend the center*, *deathmatch*).
-3. **Observer / Callback Pattern**:
+4. **Observer / Callback Pattern**:
    - Los callbacks desacoplados en [callbacks/](../src/doom_agent/algorithms/dreamer/v3/callbacks) gestionan checkpoints, evaluación periódica con estado aislado, métricas locales/TensorBoard/W&B y videos reales e imaginados por el World Model.

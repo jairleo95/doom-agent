@@ -10,11 +10,11 @@ Para validar el rendimiento de las arquitecturas propuestas de forma reproducibl
 
 | Agente | Año | Paradigma | Innovación Clave | Ubicación del Adaptador |
 |---|---|---|---|---|
-| **Random Baseline** | N/A | Heurístico | Selección aleatoria uniforme de acciones para control base | [random_adapter.py](../scripts/random_adapter.py) |
-| **Intel DFP** | 2016 | Direct Future Prediction | Predicción supervisada de métricas futuras (Salud, Balas, Frags) sin Bellman | [dfp_adapter.py](../scripts/dfp_adapter.py) / [external/dfp](../external/dfp) |
-| **Arnold** | 2017 | Model-Free (DRQN) | Campeón ViZDoom 2017. Redes desacopladas para navegación y combate | [arnold_adapter.py](../scripts/arnold_adapter.py) / [external/arnold](../external/arnold) |
-| **Sample Factory** | 2022 | Model-Free (APPO) | PPO asíncrono con espacio de acción de 6 ramas `Tuple([3,3,8,2,2,21])` y núcleo LSTM | [sf_adapter.py](../scripts/sf_adapter.py) |
-| **DreamerV3** | 2023 | Model-Based RL (RSSM) | Imaginación en espacio latente discreto, actor `onehot`+`reinforce`, SymLog y *mirror learning* | [dreamer_adapter.py](../scripts/dreamer_adapter.py) |
+| **Random Baseline** | N/A | Heurístico | Selección aleatoria uniforme de acciones para control base | [random_agent.py](../src/doom_agent/baselines/random_agent.py) |
+| **Intel DFP** | 2016 | Direct Future Prediction | Predicción supervisada de métricas futuras (Salud, Balas, Frags) sin Bellman | [dfp.py](../src/doom_agent/baselines/dfp.py) / [external/dfp](../external/dfp) |
+| **Arnold** | 2017 | Model-Free (DRQN) | Campeón ViZDoom 2017. Redes desacopladas para navegación y combate | [arnold.py](../src/doom_agent/baselines/arnold.py) / [external/arnold](../external/arnold) |
+| **Sample Factory** | 2022 | Model-Free (APPO) | PPO asíncrono con espacio de acción de 6 ramas `Tuple([3,3,8,2,2,21])` y núcleo LSTM | [sample_factory.py](../src/doom_agent/baselines/sample_factory.py) |
+| **DreamerV3** | 2023 | Model-Based RL (RSSM) | Imaginación en espacio latente discreto, actor `onehot`+`reinforce`, SymLog y *mirror learning* | [dreamer.py](../src/doom_agent/baselines/dreamer.py) |
 
 ---
 
@@ -70,7 +70,7 @@ Antes de lanzar entrenamientos prolongados en GPUs o clústeres cloud, es crucia
    Carga el modelo preentrenado del campeón mundial 2017 para observar cómo sus decisiones activan las recompensas diseñadas:
    ```bash
    # Configuración inicial de Arnold (descarga de pesos y dependencias)
-   bash scripts/setup_arnold.sh
+   bash scripts/setup/arnold.sh
 
    # Ejecución en modo espectador
    python scripts/test_reward_shaping.py --arnold
@@ -80,7 +80,7 @@ Antes de lanzar entrenamientos prolongados en GPUs o clústeres cloud, es crucia
    Evalúa el agente basado en predicción directa de medidas futuras:
    ```bash
    # Configuración y parches de compatibilidad TF2
-   bash scripts/setup_dfp.sh
+   bash scripts/setup/dfp.sh
 
    # Ejecución en modo espectador
    python scripts/test_reward_shaping.py --dfp
@@ -90,7 +90,7 @@ Antes de lanzar entrenamientos prolongados en GPUs o clústeres cloud, es crucia
 
 ## 4. Pruebas de Ablación
 
-El script [compare_ablations.py](../scripts/compare_ablations.py) y la suite [run_ablation_suite.sh](../scripts/run_ablation_suite.sh) permiten medir el impacto aislado de componentes clave:
+El script [compare_ablations.py](../scripts/compare_ablations.py) y la suite [ablation_suite.sh](../scripts/launch/ablation_suite.sh) permiten medir el impacto aislado de componentes clave:
 - Impacto de **Behavior Cloning** (Pre-entrenamiento offline vs. RL puro desde cero).
 - Impacto de **Mirror Learning** (Aumentación de simetría horizontal).
 - Impacto de **Curriculum Learning** (Entrenamiento escalonado Skill 2 $\rightarrow$ Skill 5 vs. entrenamiento directo en Skill 5).

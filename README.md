@@ -27,7 +27,8 @@ Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refu
 - **`ReplayBuffer` Multi-Entorno Sin Interleaving**: Buffers circulares independientes por entorno (`n_envs`) que garantizan secuencias cronológicas coherentes para el RSSM sin cruzar fronteras de entorno ni el borde circular.
 - **Pre-entrenamiento Supervisado (*Behavior Cloning*)**: [OfflineDoomDataset](src/doom_agent/data/dataset.py) mapea vectores multi-botón de demostraciones expertas (Arnold) al espacio canónico de 12 acciones ([common/actions.py](src/doom_agent/common/actions.py)), deriva `is_first` a partir de todos los `dones` y entrena el World Model + Actor con `train_bc_step`.
 - **Aislamiento de Estado Latente y Currículo Dinámico**: `train_state` y `eval_state` separados para que evaluaciones y grabaciones GIF no reinicien los estados recurrentes de entrenamiento, con transición anticipada de etapa por `target_reward`.
-- **Reproducibilidad en Cloud**: Los parches sobre `nm512_dreamer` (PyTorch 2.x `torch.amp`, *random crop* y soporte `spawn`) están versionados en [nm512_dreamer.patch](src/doom_agent/algorithms/dreamer/v3/patches/nm512_dreamer.patch) y aplicados automáticamente por [setup_cloud.sh](setup_cloud.sh).
+- **Reproducibilidad en Cloud**: Los parches sobre `nm512_dreamer` (PyTorch 2.x `torch.amp`, *random crop* y soporte `spawn`) están versionados en [nm512_dreamer.patch](src/doom_agent/algorithms/dreamer/v3/patches/nm512_dreamer.patch) y aplicados automáticamente por [scripts/setup/cloud.sh](scripts/setup/cloud.sh).
+- **Arquitectura Modular (SOLID)**: Entrenamiento desacoplado en `CheckpointManager` (con rotación automática `keep_last_k`), `BehaviorCloningPretrainer` y `DreamerV3Trainer`; adaptadores SOTA unificados bajo el protocolo `BaseAgent` en [src/doom_agent/baselines](src/doom_agent/baselines).
 
 ---
 
@@ -46,7 +47,7 @@ pip install -e ".[dev]"
 pip install -r requirements_cloud.txt
 ```
 
-> En instancias cloud Linux limpias (RunPod / Lambda / Vast.ai), ejecuta `bash setup_cloud.sh` para instalar dependencias de sistema de ViZDoom, clonar `nm512_dreamer` y aplicar `nm512_dreamer.patch`.
+> En instancias cloud Linux limpias (RunPod / Lambda / Vast.ai), ejecuta `bash scripts/setup/cloud.sh` para instalar dependencias de sistema de ViZDoom, clonar `nm512_dreamer` y aplicar `nm512_dreamer.patch`.
 
 ### 2. Entrenar DreamerV3
 
@@ -68,7 +69,7 @@ python src/doom_agent/algorithms/dreamer/v3/train.py \
   wandb.enabled=false
 ```
 
-También hay lanzadores preparados por perfil de hardware: [test_local_3060.sh](test_local_3060.sh), [run_deathmatch_5090.sh](run_deathmatch_5090.sh), [run_deathmatch_6000ada.sh](run_deathmatch_6000ada.sh), [run_peak_performance.sh](run_peak_performance.sh) y [train_h200_sota.sh](train_h200_sota.sh).
+También hay lanzadores preparados por perfil de hardware en `scripts/launch/`: [rtx3060.sh](scripts/launch/rtx3060.sh), [rtx5090.sh](scripts/launch/rtx5090.sh), [rtx6000ada.sh](scripts/launch/rtx6000ada.sh), [rtx6000_peak.sh](scripts/launch/rtx6000_peak.sh) y [h200.sh](scripts/launch/h200.sh). Con `pip install -e .` también quedan disponibles los comandos `doom-train` y `doom-watch`.
 
 ### 3. Validar Recompensas y Visualizar Agentes
 
@@ -88,7 +89,7 @@ python src/doom_agent/algorithms/dreamer/v3/visualize.py --path <RUTA_CHECKPOINT
 ```bash
 pytest
 # o con unittest directamente:
-PYTHONPATH="$(pwd)/src:$(pwd)" python -m unittest discover -s src/doom_agent/algorithms/dreamer/v3/tests -p "test_*.py" -v
+PYTHONPATH="$(pwd)/src:$(pwd)" python -m unittest discover -s tests/unit -p "test_*.py" -v
 ```
 
 ---
@@ -107,18 +108,18 @@ PYTHONPATH="$(pwd)/src:$(pwd)" python -m unittest discover -s src/doom_agent/alg
 
 ## 🏆 Suite de Benchmarking SOTA y Ablaciones
 
-El proyecto integra adaptadores estandarizados (`select_action` → vector universal de 7 botones) para comparar **DreamerV3** contra referentes históricos en `deathmatch.cfg`:
-- **Arnold (2017)** — DRQN campeón de ViZDoom 2017 ([arnold_adapter.py](scripts/arnold_adapter.py))
-- **Intel DFP (2016)** — Direct Future Prediction ([dfp_adapter.py](scripts/dfp_adapter.py))
-- **Sample Factory (2022)** — APPO LSTM con espacio de acción de 6 ramas ([sf_adapter.py](scripts/sf_adapter.py))
-- **Random Baseline** — Control aleatorio uniforme ([random_adapter.py](scripts/random_adapter.py))
+El proyecto integra adaptadores estandarizados que implementan el protocolo [BaseAgent](src/doom_agent/core/interfaces.py) (`select_action` → vector universal de 7 botones) en [src/doom_agent/baselines](src/doom_agent/baselines) para comparar **DreamerV3** contra referentes históricos en `deathmatch.cfg`:
+- **Arnold (2017)** — DRQN campeón de ViZDoom 2017 ([arnold.py](src/doom_agent/baselines/arnold.py))
+- **Intel DFP (2016)** — Direct Future Prediction ([dfp.py](src/doom_agent/baselines/dfp.py))
+- **Sample Factory (2022)** — APPO LSTM con espacio de acción de 6 ramas ([sample_factory.py](src/doom_agent/baselines/sample_factory.py))
+- **Random Baseline** — Control aleatorio uniforme ([random_agent.py](src/doom_agent/baselines/random_agent.py))
 
 ```bash
 # Evaluación científica estandarizada (con Welch's t-test pairwise y gráficas)
 python scripts/run_scientific_benchmark.py --episodes 30 --dreamer_ckpt <RUTA_AL_CHECKPOINT.pt>
 
 # Suite de ablaciones (BC, simetría, reward shaping, capacidad RSSM)
-bash scripts/run_ablation_suite.sh
+bash scripts/launch/ablation_suite.sh
 python scripts/compare_ablations.py --dir results/ablations
 ```
 
@@ -130,12 +131,14 @@ Consulta la metodología completa en [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ```text
 doom-agent/
-├── pyproject.toml                       # Empaquetado editable y configuración de pytest
+├── pyproject.toml                       # Empaquetado editable, CLI (doom-train, doom-watch) y pytest
 ├── requirements_cloud.txt               # Dependencias fijadas para despliegue en GPU cloud
-├── setup_cloud.sh                       # Aprovisionamiento cloud + aplicación de nm512_dreamer.patch
+├── configs/                             # Configuraciones Hydra centralizadas (agent/, scenario/, hardware/)
 ├── src/doom_agent/
+│   ├── core/                            # Protocolo BaseAgent y seeding determinista
+│   ├── baselines/                       # Adaptadores SOTA (dreamer, arnold, dfp, sample_factory, random_agent)
 │   ├── algorithms/
-│   │   ├── dreamer/v3/                  # Agente DreamerV3 (agent, train, replay_buffer, callbacks, conf, patches, tests)
+│   │   ├── dreamer/v3/                  # DreamerV3 modular (agent, trainer, pretrainer, checkpoint_manager, replay_buffer, callbacks, patches)
 │   │   ├── ppo/                         # PPO v1 - v5 (SB3 + currículo)
 │   │   └── dqn/ a2c/ a3c/ ddpg/         # Implementaciones clásicas de referencia
 │   ├── common/                          # Acciones canónicas y utilidades compartidas (actions.py, models.py)
@@ -143,11 +146,18 @@ doom-agent/
 │   ├── scenarios/                       # Escenarios (.cfg) y mapas (.wad) de ViZDoom
 │   ├── utils/                           # Schedulers y utilidades auxiliares
 │   └── wrappers/                        # Wrappers de Gymnasium / ViZDoom
+├── scripts/
+│   ├── launch/                          # Lanzadores GPU (rtx3060, rtx5090, rtx6000ada, h200, ablations, watch)
+│   ├── setup/                           # Aprovisionamiento (cloud.sh, arnold.sh, dfp.sh)
+│   └── *.py                             # Benchmarking, recolección de replays, validación y exportación
+├── tests/
+│   ├── unit/                            # Tests unitarios rápidos (agent, BC, replay buffer, callbacks, arquitectura)
+│   └── integration/                     # Tests de integración con ViZDoom y video
 ├── docs/                                # Documentación técnica, arquitectura, benchmarks y papers
-├── scripts/                             # Adaptadores SOTA, benchmark científico, ablaciones y validador
 ├── external/                            # Repositorios y pesos preentrenados (Arnold, DFP, Sample Factory)
 ├── data/expert_replays/                 # Chunks .npz de demostraciones expertas para BC
-└── results/                             # Métricas, reportes de benchmark y ablaciones
+├── artifacts/                           # Checkpoints, runs y logs en ejecución (gitignored; fuera de src/)
+└── results/                             # Métricas, reportes de benchmark y ablaciones versionables
 ```
 
 ---
