@@ -9,11 +9,6 @@ import torch
 from sample_factory.model.actor_critic import create_actor_critic
 from sample_factory.utils.attr_dict import AttrDict
 
-# Add project root to path
-root_dir = Path(__file__).resolve().parent.parent
-if str(root_dir) not in sys.path:
-    sys.path.append(str(root_dir))
-
 # Exact branch sizes of Sample Factory's `doom_action_space_full_discretized(with_use=False)`:
 # [move_fb (3), move_rl (3), select_weapon (8), attack (2), sprint (2), turn_delta (21)] -> 39 logits
 SF_DOOM_BRANCH_SIZES = (3, 3, 8, 2, 2, 21)

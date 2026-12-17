@@ -14,16 +14,7 @@ sys.path.append(str(root_dir))
 sys.path.append(str(root_dir / "src"))
 
 from doom_agent.algorithms.dreamer.v3.doom_envs import DoomDreamerEnv
-
-# Imports with fallback for adapters
-try:
-    from scripts.arnold_adapter import ArnoldAdapter
-except (ImportError, ModuleNotFoundError):
-    try:
-        from arnold_adapter import ArnoldAdapter
-    except:
-        print("❌ Could not import ArnoldAdapter. Make sure 'external/arnold' is set up.")
-        sys.exit(1)
+from doom_agent.baselines import ArnoldAdapter
 
 class DatasetCollector:
     def __init__(self, agent, scenario='deathmatch.cfg', save_dir='data/expert_replays', 

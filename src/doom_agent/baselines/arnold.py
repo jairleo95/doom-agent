@@ -5,9 +5,12 @@ import torch
 import cv2
 from pathlib import Path
 
+from doom_agent.paths import PROJECT_ROOT
+
 # Add external/arnold to path
-root_dir = Path(__file__).resolve().parent.parent
-sys.path.append(str(root_dir / "external/arnold"))
+arnold_dir = PROJECT_ROOT / "external" / "arnold"
+if str(arnold_dir) not in sys.path:
+    sys.path.append(str(arnold_dir))
 
 # Arnold imports
 try:

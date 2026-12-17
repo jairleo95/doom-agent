@@ -7,13 +7,6 @@ import cv2
 import numpy as np
 import torch
 
-# Add project root and src to path
-root_dir = Path(__file__).resolve().parent.parent
-if str(root_dir) not in sys.path:
-    sys.path.append(str(root_dir))
-if str(root_dir / "src") not in sys.path:
-    sys.path.append(str(root_dir / "src"))
-
 from doom_agent.algorithms.dreamer.v3.agent import DreamerV3Agent
 from doom_agent.common.actions import UNIVERSAL_ACTION_VECTORS
 

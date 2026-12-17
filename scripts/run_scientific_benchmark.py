@@ -15,19 +15,13 @@ sys.path.append(str(root_dir))
 sys.path.append(str(root_dir / "src"))
 
 from doom_agent.algorithms.dreamer.v3.doom_envs import DoomDreamerEnv
-# Imports with fallback
-try:
-    from scripts.arnold_adapter import ArnoldAdapter
-    from scripts.dfp_adapter import DFPAdapter
-    from scripts.random_adapter import RandomAdapter
-    from scripts.dreamer_adapter import DreamerV3Adapter
-    from scripts.sf_adapter import SampleFactoryAdapter
-except (ImportError, ModuleNotFoundError):
-    from arnold_adapter import ArnoldAdapter
-    from dfp_adapter import DFPAdapter
-    from random_adapter import RandomAdapter
-    from dreamer_adapter import DreamerV3Adapter
-    from sf_adapter import SampleFactoryAdapter
+from doom_agent.baselines import (
+    ArnoldAdapter,
+    DFPAdapter,
+    DreamerV3Adapter,
+    RandomAdapter,
+    SampleFactoryAdapter,
+)
 
 class ScientificBenchmark:
     def __init__(self, episodes=30, scenario='deathmatch.cfg', dreamer_ckpt=None):

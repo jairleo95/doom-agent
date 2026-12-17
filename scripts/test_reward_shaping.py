@@ -9,30 +9,13 @@ root_dir = Path(__file__).resolve().parent.parent
 sys.path.append(str(root_dir))
 sys.path.append(str(root_dir / "src"))
 
-print("DEBUG: Starting imports...")
 from doom_agent.algorithms.dreamer.v3.doom_envs import DoomDreamerEnv, deathmatch_actions
-from doom_agent.algorithms.dreamer.v3.agent import DreamerV3Agent
-try:
-    print("DEBUG: Importing adapters...")
-    from scripts.arnold_adapter import ArnoldAdapter
-    from scripts.dfp_adapter import DFPAdapter
-    from scripts.sf_adapter import SampleFactoryAdapter
-    print("DEBUG: Adapters imported successfully.")
-except (ImportError, ModuleNotFoundError) as e:
-    print(f"DEBUG: Import error caught: {e}. Trying fallback...")
-    try:
-        from arnold_adapter import ArnoldAdapter
-        from dfp_adapter import DFPAdapter
-        from sf_adapter import SampleFactoryAdapter
-        print("DEBUG: Fallback adapters imported successfully.")
-    except Exception as e2:
-         print(f"DEBUG: FALLBACK IMPORT FAILED: {e2}")
-         import traceback
-         traceback.print_exc()
-except Exception as e:
-    print(f"DEBUG: CSRITICAL IMPORT ERROR: {e}")
-    import traceback
-    traceback.print_exc()
+from doom_agent.baselines import (
+    ArnoldAdapter,
+    DFPAdapter,
+    DreamerV3Adapter,
+    SampleFactoryAdapter,
+)
 
 from omegaconf import OmegaConf
 
@@ -82,10 +65,6 @@ def test_shaping(manual=False, agent_path=None, use_arnold=False, use_dfp=False,
     elif agent_path:
         mode_text = "DREAMER V3 (IA)"
         osd_color = (0, 255, 255)
-        try:
-            from scripts.dreamer_adapter import DreamerV3Adapter
-        except (ImportError, ModuleNotFoundError):
-            from dreamer_adapter import DreamerV3Adapter
         agent = DreamerV3Adapter(agent_path)
         print(f"MODO: INTELIGENCIA ARTIFICIAL ({agent_path})")
     elif manual:

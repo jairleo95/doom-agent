@@ -5,13 +5,15 @@ import cv2
 import itertools as it
 from pathlib import Path
 
+from doom_agent.paths import PROJECT_ROOT
+
 # Disable TensorFlow 2 behavior for DFP (2016 champion)
 import tensorflow.compat.v1 as tf
 tf.disable_v2_behavior()
 
 class DFPAdapter:
     def __init__(self, model_path=None):
-        self.root_dir = Path(__file__).resolve().parent.parent
+        self.root_dir = PROJECT_ROOT
         self.dfp_dir = self.root_dir / "external" / "dfp"
         
         # Add DFP source to path
@@ -130,3 +132,7 @@ class DFPAdapter:
         if dfp_vec[5]: universal_vec[5] = 1 # TR
         if dfp_vec[6]: universal_vec[6] = 1 # ATK
         return universal_vec
+
+    def reset(self):
+        """Stateless feedforward predictor (no episode RNN state to clear)."""
+        pass

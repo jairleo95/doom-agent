@@ -15,12 +15,7 @@ sys.path.append(str(root_dir))
 sys.path.append(str(root_dir / "src"))
 
 from doom_agent.algorithms.dreamer.v3.doom_envs import DoomDreamerEnv
-try:
-    from scripts.arnold_adapter import ArnoldAdapter
-    from scripts.dfp_adapter import DFPAdapter
-except (ImportError, ModuleNotFoundError):
-    from arnold_adapter import ArnoldAdapter
-    from dfp_adapter import DFPAdapter
+from doom_agent.baselines import ArnoldAdapter, DFPAdapter
 def run_benchmark(episodes=10, scenario='deathmatch.cfg'):
     print(f"--- 🏁 Benchmarking SOTA Agents: Arnold vs DFP ({episodes} episodes) ---")
     
