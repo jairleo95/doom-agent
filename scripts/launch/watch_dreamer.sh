@@ -9,11 +9,11 @@ export PYTHONPATH=$(pwd)/src
 TARGET_PATH=$1
 
 if [ -z "$TARGET_PATH" ]; then
-    # Find latest run directory in checkpoints
-    LATEST_RUN=$(ls -td src/doom_agent/algorithms/dreamer/v3/checkpoints/deathmatch_curriculum/*/ 2>/dev/null | head -1)
+    # Find latest run directory in artifacts checkpoints
+    LATEST_RUN=$(ls -td artifacts/dreamer_v3/checkpoints/deathmatch_curriculum/*/ 2>/dev/null | head -1)
     if [ -z "$LATEST_RUN" ]; then
-        echo "Error: No recent deathmatch_curriculum runs found in checkpoints."
-        echo "Usage: ./watch_dreamer.sh src/doom_agent/algorithms/dreamer/v3/checkpoints/deathmatch_curriculum/RUN_ID"
+        echo "Error: No recent deathmatch_curriculum runs found in artifacts/dreamer_v3/checkpoints."
+        echo "Usage: bash scripts/launch/watch_dreamer.sh artifacts/dreamer_v3/checkpoints/deathmatch_curriculum/RUN_ID"
         exit 1
     fi
     TARGET_PATH=$LATEST_RUN

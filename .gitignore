@@ -52,6 +52,7 @@ vizdoom_logs/
 ############################
 # Training outputs
 ############################
+artifacts/
 logs/
 #results/
 videos/

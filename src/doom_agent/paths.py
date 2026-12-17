@@ -5,6 +5,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = PROJECT_ROOT / "src"
 SCENARIOS_DIR = SRC_ROOT / "doom_agent" / "scenarios"
+CONFIGS_DIR = PROJECT_ROOT / "configs"
+ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 
 
 def scenario_path(name: str) -> str:
