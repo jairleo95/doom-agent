@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doom-agent"
+version = "0.1.0"
+description = "Deep Reinforcement Learning and DreamerV3 experimentation platform for ViZDoom"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "numpy",
+    "vizdoom",
+    "gymnasium",
+    "opencv-python",
+    "tensorboard",
+    "imageio",
+    "imageio-ffmpeg",
+    "ruamel.yaml",
+    "cloudpickle",
+    "matplotlib",
+    "seaborn",
+    "scipy",
+    "pandas",
+    "tqdm",
+    "hydra-core",
+    "omegaconf",
+    "wandb",
+]
+
+[project.optional-dependencies]
+baselines = [
+    "stable-baselines3",
+    "sb3-contrib",
+]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["src/doom_agent/algorithms/dreamer/v3/tests"]
+

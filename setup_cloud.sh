@@ -38,8 +38,13 @@ sudo apt-get install -y \
 # 2. Clone Dependencies
 echo "Cloning/Updating nm512_dreamer repository..."
 DREAMER_PATH="src/doom_agent/algorithms/dreamer/v3/nm512_dreamer"
+PATCH_PATH="src/doom_agent/algorithms/dreamer/v3/patches/nm512_dreamer.patch"
 rm -rf "$DREAMER_PATH"
 git clone https://github.com/NM512/dreamerv3-torch "$DREAMER_PATH"
+if [ -f "$PATCH_PATH" ]; then
+    echo "Applying local patches to nm512_dreamer..."
+    git -C "$DREAMER_PATH" apply "$(pwd)/$PATCH_PATH"
+fi
 # Remove __init__.py if it exists to allow the project's flexible import structure
 rm -f "$DREAMER_PATH/__init__.py"
 

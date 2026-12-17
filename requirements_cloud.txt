@@ -24,6 +24,8 @@ sb3-contrib
 # Progress bars and logging
 tqdm
 pandas
+seaborn
+scipy
 hydra-core
 wandb
 omegaconf

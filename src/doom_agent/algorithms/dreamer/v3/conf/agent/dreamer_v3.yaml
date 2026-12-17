@@ -19,6 +19,10 @@ dyn_deter: 512
 dyn_hidden: 512
 units: 512
 imag_horizon: 15
+imag_gradient: reinforce
+actor:
+  dist: onehot
+  std: none
 # Behavior Cloning (Optional)
 pretrain_bc: false
 pretrain_bc_path: data/expert_replays

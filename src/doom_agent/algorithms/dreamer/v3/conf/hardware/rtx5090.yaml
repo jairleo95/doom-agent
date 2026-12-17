@@ -1,3 +1,4 @@
+# @package _global_
 # RTX 5090 (32GB VRAM) Settings
 agent:
   n_envs: 16

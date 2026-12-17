@@ -1,0 +1,159 @@
+diff --git a/exploration.py b/exploration.py
+index fd335ce..deacde9 100644
+--- a/exploration.py
++++ b/exploration.py
+@@ -120,7 +120,7 @@ class Plan2Explore(nn.Module):
+         return reward
+ 
+     def _train_ensemble(self, inputs, targets):
+-        with torch.cuda.amp.autocast(self._use_amp):
++        with torch.amp.autocast('cuda', enabled=self._use_amp):
+             if self._config.disag_offset:
+                 targets = targets[:, self._config.disag_offset :]
+                 inputs = inputs[:, : -self._config.disag_offset]
+diff --git a/models.py b/models.py
+index 5d27ff1..45c9a41 100644
+--- a/models.py
++++ b/models.py
+@@ -113,7 +113,7 @@ class WorldModel(nn.Module):
+         data = self.preprocess(data)
+ 
+         with tools.RequiresGrad(self):
+-            with torch.cuda.amp.autocast(self._use_amp):
++            with torch.amp.autocast('cuda', enabled=self._use_amp):
+                 embed = self.encoder(data)
+                 post, prior = self.dynamics.observe(
+                     embed, data["action"], data["is_first"]
+@@ -154,7 +154,7 @@ class WorldModel(nn.Module):
+         metrics["dyn_loss"] = to_np(dyn_loss)
+         metrics["rep_loss"] = to_np(rep_loss)
+         metrics["kl"] = to_np(torch.mean(kl_value))
+-        with torch.cuda.amp.autocast(self._use_amp):
++        with torch.amp.autocast('cuda', enabled=self._use_amp):
+             metrics["prior_ent"] = to_np(
+                 torch.mean(self.dynamics.get_dist(prior).entropy())
+             )
+@@ -173,10 +173,27 @@ class WorldModel(nn.Module):
+     # this function is called during both rollout and training
+     def preprocess(self, obs):
+         obs = {
+-            k: torch.tensor(v, device=self._config.device, dtype=torch.float32)
++            k: torch.as_tensor(v, device=self._config.device, dtype=torch.float32)
+             for k, v in obs.items()
+         }
+         obs["image"] = obs["image"] / 255.0
++
++        # Random Crop Augmentation (Solo durante el entrenamiento con secuencias 5D)
++        if self.training and "image" in obs and obs["image"].ndim == 5:
++            # Estándar Dreamer V3: Pad 4 y crop a tamaño original
++            B, T, H, W, C = obs["image"].shape
++            # (B, T, H, W, C) -> (B*T, C, H, W)
++            x = obs["image"].reshape(B * T, H, W, C).permute(0, 3, 1, 2)
++            x = torch.nn.functional.pad(x, (4, 4, 4, 4), mode="replicate")
++            
++            # Offset aleatorio una vez por batch para eficiencia
++            dy = torch.randint(0, 9, (1,)).item()
++            dx = torch.randint(0, 9, (1,)).item()
++            x = x[:, :, dy : dy + H, dx : dx + W]
++            
++            # (B*T, C, H, W) -> (B, T, H, W, C)
++            obs["image"] = x.permute(0, 2, 3, 1).reshape(B, T, H, W, C)
++
+         if "discount" in obs:
+             obs["discount"] *= self._config.discount
+             # (batch_size, batch_length) -> (batch_size, batch_length, 1)
+@@ -293,7 +310,7 @@ class ImagBehavior(nn.Module):
+         metrics = {}
+ 
+         with tools.RequiresGrad(self.actor):
+-            with torch.cuda.amp.autocast(self._use_amp):
++            with torch.amp.autocast('cuda', enabled=self._use_amp):
+                 imag_feat, imag_state, imag_action = self._imagine(
+                     start, self.actor, self._config.imag_horizon
+                 )
+@@ -317,7 +334,7 @@ class ImagBehavior(nn.Module):
+                 value_input = imag_feat
+ 
+         with tools.RequiresGrad(self.value):
+-            with torch.cuda.amp.autocast(self._use_amp):
++            with torch.amp.autocast('cuda', enabled=self._use_amp):
+                 value = self.value(value_input[:-1].detach())
+                 target = torch.stack(target, dim=1)
+                 # (time, batch, 1), (time, batch, 1) -> (time, batch)
+diff --git a/parallel.py b/parallel.py
+index 2b5e48f..95dd1c1 100644
+--- a/parallel.py
++++ b/parallel.py
+@@ -9,7 +9,7 @@ from functools import partial as bind
+ 
+ class Parallel:
+     def __init__(self, ctor, strategy):
+-        self.worker = Worker(bind(self._respond, ctor), strategy, state=True)
++        self.worker = Worker(bind(_respond, ctor), strategy, state=True)
+         self.callables = {}
+ 
+     def __getattr__(self, name):
+@@ -31,18 +31,38 @@ class Parallel:
+     def close(self):
+         self.worker.close()
+ 
+-    @staticmethod
+-    def _respond(ctor, state, message, name, *args, **kwargs):
+-        state = state or ctor
+-        if message == PMessage.CALLABLE:
+-            assert not args and not kwargs, (args, kwargs)
+-            result = callable(getattr(state, name))
+-        elif message == PMessage.CALL:
+-            result = getattr(state, name)(*args, **kwargs)
+-        elif message == PMessage.READ:
+-            assert not args and not kwargs, (args, kwargs)
+-            result = getattr(state, name)
+-        return state, result
++def _respond(ctor, state, message, name, *args, **kwargs):
++    if state is None:
++        try:
++            state = ctor()
++        except Exception as e:
++            print(f"DEBUG: Error calling ctor: {e}")
++            raise
++        
++        # Double check if state is actually the environment
++        if hasattr(state, '__call__') and not hasattr(state, 'reset'):
++            # This would happen if ctor() returned another partial or a lambda
++            try:
++                state = state()
++            except Exception:
++                pass
++
++    if message == PMessage.CALLABLE:
++        assert not args and not kwargs, (args, kwargs)
++        try:
++            attr = getattr(state, name)
++            result = callable(attr)
++        except AttributeError:
++            result = False
++    elif message == PMessage.CALL:
++        result = getattr(state, name)(*args, **kwargs)
++    elif message == PMessage.READ:
++        assert not args and not kwargs, (args, kwargs)
++        result = getattr(state, name)
++    else:
++        raise ValueError(f"Invalid message: {message}")
++        
++    return state, result
+ 
+ 
+ class PMessage(enum.Enum):
+diff --git a/tools.py b/tools.py
+index 3efb932..940e155 100644
+--- a/tools.py
++++ b/tools.py
+@@ -744,7 +744,7 @@ class Optimizer:
+             "sgd": lambda: torch.optim.SGD(parameters, lr=lr),
+             "momentum": lambda: torch.optim.SGD(parameters, lr=lr, momentum=0.9),
+         }[opt]()
+-        self._scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
++        self._scaler = torch.amp.GradScaler('cuda', enabled=use_amp)
+ 
+     def __call__(self, loss, params, retain_graph=True):
+         assert len(loss.shape) == 0, loss.shape

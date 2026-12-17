@@ -26,5 +26,8 @@ agent:
   
   # Exploration & RL Tuning
   kl_scale: 0.5         # Balanced stability for large networks
-  actor_dist: "normal"
-  actor_entropy: 3e-4
+  imag_gradient: reinforce
+  actor:
+    dist: onehot
+    std: none
+    entropy: 3e-4

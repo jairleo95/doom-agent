@@ -17,7 +17,7 @@ nvidia-smi
 # Environment: RGB Training by default for SOTA quality
 python src/doom_agent/algorithms/dreamer/v3/train.py \
     hardware=h200 \
-    env.rgb=true \
+    agent.grayscale=false \
     wandb.name="h200_sota_deathmatch_$(date +%Y%m%d_%H%M%S)" \
     wandb.mode=online \
     agent.compile=true
