@@ -30,9 +30,10 @@ except (ImportError, ModuleNotFoundError):
     from sf_adapter import SampleFactoryAdapter
 
 class ScientificBenchmark:
-    def __init__(self, episodes=30, scenario='deathmatch.cfg'):
+    def __init__(self, episodes=30, scenario='deathmatch.cfg', dreamer_ckpt=None):
         self.episodes = episodes
         self.scenario = scenario
+        self.dreamer_ckpt = self._resolve_dreamer_checkpoint(dreamer_ckpt)
         self.results_dir = root_dir / "results/benchmarks"
         self.results_dir.mkdir(parents=True, exist_ok=True)
         
@@ -42,6 +43,20 @@ class ScientificBenchmark:
             window_visible=False,
             frame_skip=4
         )
+
+    @staticmethod
+    def _resolve_dreamer_checkpoint(explicit_path):
+        if explicit_path:
+            return Path(explicit_path)
+        candidates = [
+            root_dir / "results/latest_model.ckpt",
+            root_dir / "results/latest_model.pt",
+            *sorted(root_dir.glob("downloads/**/best_model.pt"), reverse=True),
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return None
         
     def run(self):
         print(f"--- 🔬 Running Scientific Benchmark ({self.episodes} samples/agent) ---")
@@ -51,8 +66,11 @@ class ScientificBenchmark:
             ("Arnold (2017)", lambda: ArnoldAdapter(str(root_dir / "external/arnold/pretrained/vizdoom_2017_track2.pth"))),
             ("Intel DFP (2016)", lambda: DFPAdapter()),
             ("Sample Factory (2022)", lambda: SampleFactoryAdapter(str(root_dir / "external/sample_factory_model"))),
-            ("DreamerV3 (Yours)", lambda: DreamerV3Adapter(str(root_dir / "results/latest_model.ckpt")))
         ]
+        if self.dreamer_ckpt is not None:
+            agents.append(("DreamerV3 (Yours)", lambda: DreamerV3Adapter(str(self.dreamer_ckpt))))
+        else:
+            print("⚠️ Skipping DreamerV3: no checkpoint found (pass --dreamer_ckpt to evaluate one).")
         
         all_metrics = []
         
@@ -166,22 +184,35 @@ class ScientificBenchmark:
             "FPS": "mean"
         }).round(2)
         
-        # T-Test Calculation
-        agents = df["Agent"].unique()
+        # Pairwise Welch's t-test against reference agent (DreamerV3 if present, else top Frags agent)
+        agents = list(df["Agent"].unique())
         significance_msg = ""
-        if len(agents) == 2:
-            a1 = df[df["Agent"] == agents[0]]["Frags"]
-            a2 = df[df["Agent"] == agents[1]]["Frags"]
-            t_stat, p_val = stats.ttest_ind(a1, a2, equal_var=False)
-            
-            sig = "SIGNIFICANT" if p_val < 0.05 else "NOT SIGNIFICANT"
-            significance_msg = f"\n\n### Statistical Significance (Welch's t-test)\n" \
-                               f"- **Comparing Frags**: {agents[0]} vs {agents[1]}\n" \
-                               f"- **P-Value**: {p_val:.4e}\n" \
-                               f"- **Result**: Difference is **{sig}** (alpha=0.05)"
+        if len(agents) >= 2:
+            ref_agent = next((a for a in agents if "DreamerV3" in a), None)
+            if ref_agent is None:
+                ref_agent = df.groupby("Agent")["Frags"].mean().idxmax()
+            ref_frags = df[df["Agent"] == ref_agent]["Frags"]
+            sig_lines = [
+                f"\n\n### Statistical Significance vs {ref_agent} (Welch's t-test on Frags)",
+                "| Opponent | Δ Mean Frags | P-Value | Significant (α=0.05) |",
+                "| :--- | :---: | :---: | :---: |",
+            ]
+            for other in agents:
+                if other == ref_agent:
+                    continue
+                other_frags = df[df["Agent"] == other]["Frags"]
+                _, p_val = stats.ttest_ind(ref_frags, other_frags, equal_var=False)
+                delta = float(ref_frags.mean() - other_frags.mean())
+                if np.isnan(p_val):
+                    p_str, sig_str = "N/A", "N/A"
+                else:
+                    p_str = f"{p_val:.4e}"
+                    sig_str = "YES" if p_val < 0.05 else "NO"
+                sig_lines.append(f"| {other} | {delta:+.2f} | {p_str} | {sig_str} |")
+            significance_msg = "\n".join(sig_lines)
 
         with open(summary_path, "w") as f:
-            f.write("# 🔬 Scientific Benchmark: Arnold vs DFP\n\n")
+            f.write("# 🔬 Scientific Benchmark Report\n\n")
             f.write(f"**Sample Size**: {self.episodes} episodes per agent\n\n")
             f.write("## 📊 Statistical Summary\n")
             f.write("```csv\n")
@@ -228,7 +259,8 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--episodes", type=int, default=20, help="Sample size per agent")
+    parser.add_argument("--dreamer_ckpt", type=str, default=None, help="Path to DreamerV3 checkpoint")
     args = parser.parse_args()
     
-    bench = ScientificBenchmark(episodes=args.episodes)
+    bench = ScientificBenchmark(episodes=args.episodes, dreamer_ckpt=args.dreamer_ckpt)
     bench.run()

@@ -101,36 +101,61 @@ def export_wandb_summary(run_id, project="doom-agent", entity=None):
         print(f"Error fetching data: {e}")
         return None, None, []
 
-def update_results_md(run_id, summary, out_dir, plot_paths=[]):
+def _format_metric(value, precision: int = 2) -> str:
+    if isinstance(value, (int, float)):
+        return f"{value:.{precision}f}"
+    return "N/A"
+
+
+def _render_run_section(run_id, summary, plot_paths) -> str:
+    runtime_sec = summary.get('_runtime', 0) or 0
+    runtime_str = f"{runtime_sec/3600:.1f}h" if runtime_sec < 86400 else f"{runtime_sec/86400:.1f}d"
+
+    lines = [
+        f"## Run: {run_id}",
+        f"- **Final Reward**: {_format_metric(summary.get('charts/episode_reward'))}",
+        f"- **Total Frags**: {summary.get('gameplay/frags', 'N/A')}",
+        f"- **Peak FPS**: {_format_metric(summary.get('charts/fps'))}",
+        f"- **Duration**: {runtime_str}",
+        f"- **Stage**: {summary.get('stage_name', 'Skill 4')}",
+    ]
+    if plot_paths:
+        lines.append("- **Gráficas Detalladas**:")
+        for p in plot_paths:
+            name = p.stem.replace("plot_", "").capitalize()
+            lines.append(f"  - [{name}](file://{p.absolute()})")
+    lines.append(f"- **Data Location**: `results/runs/{run_id}/`")
+    return "\n".join(lines) + "\n"
+
+
+def update_results_md(run_id, summary, out_dir, plot_paths=None):
+    """Idempotently upsert the `## Run: <run_id>` entry in RESULTS.md (no duplicates)."""
+    import re
+
+    plot_paths = plot_paths or []
     results_path = Path("RESULTS.md")
-    
-    # Header if file is new
-    if not results_path.exists():
-        with open(results_path, "w") as f:
-            f.write("# Training Progress & Results\n\n")
-            f.write("This file tracks the best performing runs and their key metrics.\n\n")
-    
-    # Append latest results
-    with open(results_path, "a") as f:
-        f.write(f"## Run: {run_id}\n")
-        f.write(f"- **Final Reward**: {summary.get('charts/episode_reward', 'N/A'):.2f}\n")
-        f.write(f"- **Total Frags**: {summary.get('gameplay/frags', 'N/A')}\n")
-        f.write(f"- **Peak FPS**: {summary.get('charts/fps', 'N/A'):.2f}\n")
-        
-        # Format runtime from seconds
-        runtime_sec = summary.get('_runtime', 0)
-        runtime_str = f"{runtime_sec/3600:.1f}h" if runtime_sec < 86400 else f"{runtime_sec/86400:.1f}d"
-        f.write(f"- **Duration**: {runtime_str}\n")
-        
-        f.write(f"- **Stage**: {summary.get('stage_name', 'Skill 4')}\n")
-        
-        if plot_paths:
-            f.write("- **Gráficas Detalladas**:\n")
-            for p in plot_paths:
-                name = p.stem.replace("plot_", "").capitalize()
-                f.write(f"  - [{name}](file://{p.absolute()})\n")
-        
-        f.write(f"- **Data Location**: `results/runs/{run_id}/`\n\n")
+    header = (
+        "# Training Progress & Results\n\n"
+        "This file tracks the best performing runs and their key metrics.\n\n"
+    )
+    existing = results_path.read_text() if results_path.exists() else header
+    new_section = _render_run_section(run_id, summary, plot_paths)
+
+    pattern = re.compile(
+        rf"^## Run: {re.escape(run_id)}\n.*?(?=^## Run: |\Z)",
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if pattern.search(existing):
+        updated = pattern.sub(new_section + "\n", existing, count=1)
+        # Clean up any legacy duplicate occurrences of the same run_id
+        first_end = pattern.search(updated).end()
+        tail = pattern.sub("", updated[first_end:])
+        updated = updated[:first_end] + tail
+    else:
+        sep = "" if existing.endswith("\n\n") else "\n"
+        updated = existing + sep + new_section + "\n"
+
+    results_path.write_text(updated)
 
 if __name__ == "__main__":
     import argparse

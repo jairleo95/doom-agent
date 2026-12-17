@@ -6,7 +6,7 @@
 SCENARIO="deathmatch"
 STEPS_PER_STAGE=100000
 BC_STEPS=50000
-COMMON_ARGS="scenario=$SCENARIO agent.pretrain_bc_path=data/expert_replays device=cuda wandb.enabled=true"
+COMMON_ARGS="scenario=$SCENARIO scenario.curriculum.stages.0.timesteps=$STEPS_PER_STAGE agent.pretrain_bc_path=data/expert_replays device=cuda wandb.enabled=true"
 
 # Helper function to run an experiment
 run_exp() {

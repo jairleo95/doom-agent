@@ -82,17 +82,11 @@ def test_shaping(manual=False, agent_path=None, use_arnold=False, use_dfp=False,
     elif agent_path:
         mode_text = "DREAMER V3 (IA)"
         osd_color = (0, 255, 255)
-        conf_dir = root_dir / "src/doom_agent/algorithms/dreamer/v3/conf"
-        base_cfg = OmegaConf.load(conf_dir / "agent/dreamer_v3.yaml")
-        hw_cfg = OmegaConf.load(conf_dir / "hardware/rtx3060.yaml")
-        cfg = OmegaConf.merge(base_cfg, hw_cfg)
-        
-        agent_config = OmegaConf.to_container(cfg.agent, resolve=True)
-        agent_config['num_actions'] = len(actions)
-        agent_config['action_dim'] = len(actions)
-        
-        agent = DreamerV3Agent(**agent_config)
-        # Load logic would go here if we had a checkpoint path
+        try:
+            from scripts.dreamer_adapter import DreamerV3Adapter
+        except (ImportError, ModuleNotFoundError):
+            from dreamer_adapter import DreamerV3Adapter
+        agent = DreamerV3Adapter(agent_path)
         print(f"MODO: INTELIGENCIA ARTIFICIAL ({agent_path})")
     elif manual:
         mode_text = "MANUAL"
@@ -116,8 +110,8 @@ def test_shaping(manual=False, agent_path=None, use_arnold=False, use_dfp=False,
             # Select action
             action_name = "STAY"
             
-            if use_arnold or use_dfp or use_sf:
-                # Benchmark agents return universal vectors
+            if use_arnold or use_dfp or use_sf or agent_path:
+                # All adapters return 7-button universal action vectors
                 action_vec = agent.select_action(obs, health=info['health'], ammo=info['ammo'], frags=info['frags'])
                 obs, reward, done, info = env.step_manual(action_vec)
                 
@@ -125,12 +119,6 @@ def test_shaping(manual=False, agent_path=None, use_arnold=False, use_dfp=False,
                 btn_names = ["FWD", "BWD", "L", "R", "TL", "TR", "ATK"]
                 active_btns = [btn_names[idx] for idx, val in enumerate(action_vec) if val == 1]
                 action_name = "+".join(active_btns) if active_btns else "STAY"
-            elif agent:
-                # Dreamer V3 returns action index
-                action_idx = agent.select_action(obs, eval_mode=True, is_first=is_first)
-                is_first = False
-                obs, reward, done, info = env.step(action_idx)
-                action_name = actions[action_idx]
             elif manual:
                 key = cv2.waitKey(20) & 0xFF
                 char = chr(key).lower() if key < 256 else ""
@@ -177,7 +165,8 @@ def test_shaping(manual=False, agent_path=None, use_arnold=False, use_dfp=False,
                 obs = env.reset()
                 total_shaped_reward = 0
                 is_first = True
-                if use_arnold: agent.reset()
+                if agent is not None and hasattr(agent, "reset"):
+                    agent.reset()
 
     except Exception as e:
         print(f"Error durante la ejecución: {e}")

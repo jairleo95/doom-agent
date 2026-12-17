@@ -18,6 +18,17 @@ def load_metrics(path):
     with open(metrics_file, "r") as f:
         return json.load(f)
 
+def _extract_rewards(metrics):
+    """Return eval rewards when non-empty, otherwise fall back to episode rewards."""
+    eval_rewards = metrics.get("eval_mean_rewards")
+    if eval_rewards:
+        return eval_rewards
+    episode_rewards = metrics.get("episode_rewards")
+    if episode_rewards:
+        return episode_rewards
+    return []
+
+
 def analyze_ablations(base_dir="results/ablations", baseline_name="baseline"):
     base_path = Path(base_dir)
     if not base_path.exists():
@@ -47,31 +58,26 @@ def analyze_ablations(base_dir="results/ablations", baseline_name="baseline"):
             print(f"Error: Baseline run '{baseline_name}' not found. Found: {list(results.keys())}")
             return
 
-    baseline_rewards = results[baseline_name].get("eval_mean_rewards", [])
-    if not baseline_rewards:
-        # Fallback to episode rewards if eval not available
-        baseline_rewards = results[baseline_name].get("episode_rewards", [])
+    baseline_rewards = _extract_rewards(results[baseline_name])
 
     print(f"# DreamerV3 Ablation Study Comparison (Baseline: {baseline_name})\n")
     print("| Variant | Mean Reward | Mean Frags | Δ Baseline | P-Value (T-Test) |")
     print("| :--- | :--- | :--- | :--- | :--- |")
 
     for name, m in results.items():
-        rewards = m.get("eval_mean_rewards", [])
-        if not rewards: rewards = m.get("episode_rewards", [])
-        
-        frags = m.get("frags", [0])
-        
-        mean_reward = np.mean(rewards) if rewards else 0
-        mean_frags = np.mean(frags) if frags else 0
-        
+        rewards = _extract_rewards(m)
+        frags = m.get("frags") or [0.0]
+
+        mean_reward = float(np.mean(rewards)) if rewards else 0.0
+        mean_frags = float(np.mean(frags)) if frags else 0.0
+
         # T-Test vs Baseline
-        if name != baseline_name:
-            t_stat, p_val = stats.ttest_ind(baseline_rewards, rewards, equal_var=False)
-            delta = mean_reward - np.mean(baseline_rewards)
+        if name != baseline_name and baseline_rewards and rewards:
+            _, p_val = stats.ttest_ind(baseline_rewards, rewards, equal_var=False)
+            delta = mean_reward - float(np.mean(baseline_rewards))
             p_str = f"{p_val:.4f}" if not np.isnan(p_val) else "N/A"
         else:
-            delta = 0
+            delta = 0.0
             p_str = "-"
 
         print(f"| **{name}** | {mean_reward:.2f} | {mean_frags:.2f} | {delta:+.2f} | {p_str} |")
@@ -79,8 +85,9 @@ def analyze_ablations(base_dir="results/ablations", baseline_name="baseline"):
     # Generate Comparison Plot
     plt.figure(figsize=(10, 6))
     names = list(results.keys())
-    means = [np.mean(results[n].get("eval_mean_rewards", results[n].get("episode_rewards", [0]))) for n in names]
-    stds = [np.std(results[n].get("eval_mean_rewards", results[n].get("episode_rewards", [0]))) for n in names]
+    reward_series = [_extract_rewards(results[n]) or [0.0] for n in names]
+    means = [float(np.mean(r)) for r in reward_series]
+    stds = [float(np.std(r)) for r in reward_series]
 
     plt.bar(names, means, yerr=stds, capsize=5, color='skyblue', edgecolor='navy')
     plt.ylabel("Mean Reward (last 100 eps or eval)")
