@@ -8,6 +8,7 @@ from pathlib import Path
 from doom_agent.algorithms.dreamer.v3.agent import DreamerV3Agent
 from doom_agent.algorithms.dreamer.v3.doom_envs import DoomDreamerEnv, universal_actions, deadly_corridor_actions, defend_actions
 from doom_agent.algorithms.dreamer.v3.curriculum import DEATHMATCH_CURRICULUM, DEADLY_CORRIDOR_CURRICULUM, DEFEND_CENTER_CURRICULUM, GRAND_CURRICULUM
+from doom_agent.paths import ARTIFACTS_DIR
 
 def get_action_set(scenario):
     if scenario == 'deathmatch' or scenario == 'deathmatch_curriculum':
@@ -121,7 +122,7 @@ def main():
         'compile': False,
     }
     
-    dummy_run_dir = Path("runs/visualize_temp")
+    dummy_run_dir = ARTIFACTS_DIR / "dreamer_v3" / "visualize_temp"
     dummy_run_dir.mkdir(parents=True, exist_ok=True)
     
     agent = DreamerV3Agent(agent_config, dummy_run_dir)
