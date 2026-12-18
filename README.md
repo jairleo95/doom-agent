@@ -13,7 +13,7 @@ Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refu
 ## 📑 Índice de Documentación
 
 - 🏛️ **[Arquitectura de Software y Principios SOLID](docs/ARCHITECTURE.md)**: Capas desacopladas, `ReplayBuffer` multi-entorno, mapeo canónico de acciones, *Behavior Cloning* supervisado y callbacks.
-- 🗺️ **[Roadmap y Arquitectura To-Be (2024–2026)](docs/ROADMAP_TO_BE.md)**: Plan técnico para DreamerV3.1 multimodal, PQN + V-SimBa, R2I (SSM/Mamba), TWISTER (Transformer + AC-CPC), IQL discreto, DIAMOND y Dreamer 4.
+- 🗺️ **[Roadmap y Arquitectura To-Be (Top 4 SOTA)](docs/ROADMAP_TO_BE.md)**: Plan técnico centrado en el Top 4 para ViZDoom: DreamerV3.1 multimodal, Mamba-PPO / PQN + V-SimBa, R2I / TWISTER y EfficientZero V2 (MCTS).
 - 🔬 **[Benchmarking Científico y Baselines SOTA](docs/BENCHMARKS.md)**: Comparativas reproducibles frente a referentes históricos (*Arnold 2017*, *Intel DFP 2016*, *Sample Factory 2022*) y suite de ablaciones.
 - ⚡ **[Guía de Entrenamiento y Perfiles de Hardware](docs/HARDWARE_AND_TRAINING.md)**: Configuración con Hydra, perfiles GPU (`rtx3060`, `rtx5090`, `rtx6000ada`, `rtx6000_peak`, `h200`) y despliegue reproducible en la nube.
 - 🧠 **[Fundamentos Teóricos y Matemáticos](src/doom_agent/algorithms/dreamer/v3/THEORY.md)**: Derivación del RSSM, escalado SymLog e *Imitation Learning*.
