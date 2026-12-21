@@ -1,0 +1,22 @@
+# PQN (Parallelized Q-Network) + V-SimBa Hyperparameters
+name: pqn
+obs_shape: [64, 64, 3]
+action_dim: 12
+device: ${device}
+n_envs: 16
+rollout_steps: 32
+embed_dim: 256
+simba_blocks: 2
+use_gru: true
+lr: 2.5e-4
+gamma: 0.99
+td_lambda: 0.65
+eps_start: 1.0
+eps_end: 0.05
+eps_decay_steps: 250000
+update_epochs: 4
+minibatch_envs: 4
+max_grad_norm: 10.0
+use_vector_obs: true
+vector_dim: 5
+use_combat_actions: false
