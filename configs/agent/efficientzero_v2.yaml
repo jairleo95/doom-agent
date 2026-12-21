@@ -1,0 +1,32 @@
+# EfficientZero V2 (World Model + Latent MCTS + SimSiam Consistency) Hyperparameters
+name: efficientzero_v2
+obs_shape: [64, 64, 3]
+action_dim: 12
+device: ${device}
+n_envs: 4
+batch_size: 32
+batch_length: 12
+train_every: 2
+train_steps: 1
+prefill_steps: 1000
+buffer_capacity: 250000
+latent_dim: 256
+simba_blocks: 2
+unroll_steps: 5
+td_steps: 5
+num_simulations: 16
+discount: 0.99
+dirichlet_alpha: 0.3
+dirichlet_frac: 0.25
+consistency_coef: 2.0
+value_coef: 0.25
+reward_coef: 1.0
+policy_coef: 1.0
+lr: 3e-4
+weight_decay: 1e-4
+grad_clip: 10.0
+use_vector_obs: true
+vector_dim: 5
+use_combat_actions: false
+symmetry: true
+reward_shaping: true
