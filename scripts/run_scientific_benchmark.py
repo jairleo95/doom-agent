@@ -19,15 +19,27 @@ from doom_agent.baselines import (
     ArnoldAdapter,
     DFPAdapter,
     DreamerV3Adapter,
+    EfficientZeroV2Adapter,
+    MambaPPOAdapter,
+    PQNAdapter,
+    R2IAdapter,
     RandomAdapter,
     SampleFactoryAdapter,
+    TWISTERAdapter,
 )
 
 class ScientificBenchmark:
-    def __init__(self, episodes=30, scenario='deathmatch.cfg', dreamer_ckpt=None):
+    def __init__(
+        self,
+        episodes=30,
+        scenario='deathmatch.cfg',
+        dreamer_ckpt=None,
+        extra_checkpoints=None,
+    ):
         self.episodes = episodes
         self.scenario = scenario
         self.dreamer_ckpt = self._resolve_dreamer_checkpoint(dreamer_ckpt)
+        self.extra_checkpoints = dict(extra_checkpoints or {})
         self.results_dir = root_dir / "results/benchmarks"
         self.results_dir.mkdir(parents=True, exist_ok=True)
         
@@ -65,6 +77,18 @@ class ScientificBenchmark:
             agents.append(("DreamerV3 (Yours)", lambda: DreamerV3Adapter(str(self.dreamer_ckpt))))
         else:
             print("⚠️ Skipping DreamerV3: no checkpoint found (pass --dreamer_ckpt to evaluate one).")
+
+        optional_adapters = [
+            ("Mamba-PPO (2025)", "mamba_ppo", MambaPPOAdapter),
+            ("PQN + V-SimBa (2024)", "pqn", PQNAdapter),
+            ("R2I (2024)", "r2i", R2IAdapter),
+            ("TWISTER (2025)", "twister", TWISTERAdapter),
+            ("EfficientZero V2 (2024)", "ezv2", EfficientZeroV2Adapter),
+        ]
+        for label, key, adapter_cls in optional_adapters:
+            ckpt_path = self.extra_checkpoints.get(key)
+            if ckpt_path:
+                agents.append((label, lambda p=ckpt_path, cls=adapter_cls: cls(str(p))))
         
         all_metrics = []
         
@@ -254,7 +278,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--episodes", type=int, default=20, help="Sample size per agent")
     parser.add_argument("--dreamer_ckpt", type=str, default=None, help="Path to DreamerV3 checkpoint")
+    parser.add_argument("--mamba_ppo_ckpt", type=str, default=None, help="Path to Mamba-PPO checkpoint")
+    parser.add_argument("--pqn_ckpt", type=str, default=None, help="Path to PQN checkpoint")
+    parser.add_argument("--r2i_ckpt", type=str, default=None, help="Path to R2I checkpoint")
+    parser.add_argument("--twister_ckpt", type=str, default=None, help="Path to TWISTER checkpoint")
+    parser.add_argument("--ezv2_ckpt", type=str, default=None, help="Path to EfficientZero V2 checkpoint")
     args = parser.parse_args()
     
-    bench = ScientificBenchmark(episodes=args.episodes, dreamer_ckpt=args.dreamer_ckpt)
+    bench = ScientificBenchmark(
+        episodes=args.episodes,
+        dreamer_ckpt=args.dreamer_ckpt,
+        extra_checkpoints={
+            "mamba_ppo": args.mamba_ppo_ckpt,
+            "pqn": args.pqn_ckpt,
+            "r2i": args.r2i_ckpt,
+            "twister": args.twister_ckpt,
+            "ezv2": args.ezv2_ckpt,
+        },
+    )
     bench.run()

@@ -40,6 +40,11 @@ dev = [
 
 [project.scripts]
 doom-train = "doom_agent.algorithms.dreamer.v3.train:train_hydra"
+doom-train-mamba-ppo = "doom_agent.algorithms.mamba_ppo.train:train_mamba_ppo"
+doom-train-pqn = "doom_agent.algorithms.pqn.train:train_pqn"
+doom-train-r2i = "doom_agent.algorithms.r2i.train:train_r2i"
+doom-train-twister = "doom_agent.algorithms.twister.train:train_twister"
+doom-train-ezv2 = "doom_agent.algorithms.efficientzero_v2.train:train_efficientzero_v2"
 doom-watch = "doom_agent.algorithms.dreamer.v3.visualize:main"
 
 [tool.setuptools.packages.find]

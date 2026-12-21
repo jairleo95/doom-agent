@@ -13,6 +13,11 @@ _LAZY_EXPORTS = {
     "DFPAdapter": ("doom_agent.baselines.dfp", "DFPAdapter"),
     "SampleFactoryAdapter": ("doom_agent.baselines.sample_factory", "SampleFactoryAdapter"),
     "RandomAdapter": ("doom_agent.baselines.random_agent", "RandomAdapter"),
+    "MambaPPOAdapter": ("doom_agent.baselines.native_agents", "MambaPPOAdapter"),
+    "PQNAdapter": ("doom_agent.baselines.native_agents", "PQNAdapter"),
+    "R2IAdapter": ("doom_agent.baselines.native_agents", "R2IAdapter"),
+    "TWISTERAdapter": ("doom_agent.baselines.native_agents", "TWISTERAdapter"),
+    "EfficientZeroV2Adapter": ("doom_agent.baselines.native_agents", "EfficientZeroV2Adapter"),
 }
 
 __all__ = list(_LAZY_EXPORTS.keys())

@@ -70,7 +70,19 @@ python src/doom_agent/algorithms/dreamer/v3/train.py \
   wandb.enabled=false
 ```
 
-También hay lanzadores preparados por perfil de hardware en `scripts/launch/`: [rtx3060.sh](scripts/launch/rtx3060.sh), [rtx5090.sh](scripts/launch/rtx5090.sh), [rtx6000ada.sh](scripts/launch/rtx6000ada.sh), [rtx6000_peak.sh](scripts/launch/rtx6000_peak.sh) y [h200.sh](scripts/launch/h200.sh). Con `pip install -e .` también quedan disponibles los comandos `doom-train` y `doom-watch`.
+También hay lanzadores preparados por perfil de hardware en `scripts/launch/`: [rtx3060.sh](scripts/launch/rtx3060.sh), [rtx5090.sh](scripts/launch/rtx5090.sh), [rtx6000ada.sh](scripts/launch/rtx6000ada.sh), [rtx6000_peak.sh](scripts/launch/rtx6000_peak.sh) y [h200.sh](scripts/launch/h200.sh). Con `pip install -e .` quedan disponibles los entrypoints CLI `doom-train`, `doom-train-mamba-ppo`, `doom-train-pqn`, `doom-train-r2i`, `doom-train-twister`, `doom-train-ezv2` y `doom-watch`:
+
+```bash
+# DreamerV3.1 multimodal (image + 5D telemetry + 14 acciones + critic warmup)
+python src/doom_agent/algorithms/dreamer/v3/train.py +experiment=multimodal_deathmatch hardware=rtx3060
+
+# Mamba-PPO / PQN / R2I / TWISTER / EfficientZero V2
+python src/doom_agent/algorithms/mamba_ppo/train.py agent=mamba_ppo scenario=deathmatch_curriculum
+python src/doom_agent/algorithms/pqn/train.py agent=pqn scenario=deathmatch_curriculum
+python src/doom_agent/algorithms/r2i/train.py agent=r2i scenario=deathmatch_curriculum
+python src/doom_agent/algorithms/twister/train.py agent=twister scenario=deathmatch_curriculum
+python src/doom_agent/algorithms/efficientzero_v2/train.py agent=efficientzero_v2 scenario=deathmatch_curriculum
+```
 
 ### 3. Validar Recompensas y Visualizar Agentes
 
@@ -99,11 +111,14 @@ PYTHONPATH="$(pwd)/src:$(pwd)" python -m unittest discover -s tests/unit -p "tes
 
 | Algoritmo | Familia | Ubicación | Descripción |
 |---|---|---|---|
-| **DreamerV3** | Model-Based RL | [src/doom_agent/algorithms/dreamer/v3](src/doom_agent/algorithms/dreamer/v3) | **Agente insignia**. RSSM discreto, actor `onehot`+`reinforce`, buffer multi-entorno, *mirror learning*, currículo adaptativo y *Behavior Cloning* supervisado. |
+| **DreamerV3.1** | Model-Based RL (RSSM) | [src/doom_agent/algorithms/dreamer/v3](src/doom_agent/algorithms/dreamer/v3) | **Agente insignia**. RSSM discreto, actor `onehot`+`reinforce`, entradas multimodales (`image` + `vector`), *critic warmup* BC→RL, buffer multi-entorno y *mirror learning*. |
+| **Mamba-PPO + V-SimBa** | Model-Free (On-Policy SSM) | [src/doom_agent/algorithms/mamba_ppo](src/doom_agent/algorithms/mamba_ppo) | PPO de alto throughput con encoder IMPALA + bloques `V-SimBa` y memoria 3D basada en **Selective SSM (Mamba)**. |
+| **PQN + V-SimBa** | Model-Free (Online TD) | [src/doom_agent/algorithms/pqn](src/doom_agent/algorithms/pqn) | *Parallelized Q-Network* con $Q(\lambda)$ online y `LayerNorm`, **sin replay buffer ni target network**. |
+| **R2I** | Model-Based RL (SSM) | [src/doom_agent/algorithms/r2i](src/doom_agent/algorithms/r2i) | *Recall to Imagine*: World Model basado en **Selective SSM** para memoria espacial de largo horizonte + imaginación latente + BC. |
+| **TWISTER** | Model-Based RL (Transformer) | [src/doom_agent/algorithms/twister](src/doom_agent/algorithms/twister) | Transformer causal estocástico + **AC-CPC** (InfoNCE contrastivo multi-paso condicionado por acción) + imaginación latente + BC. |
+| **EfficientZero V2** | Model-Based + MCTS | [src/doom_agent/algorithms/efficientzero_v2](src/doom_agent/algorithms/efficientzero_v2) | World Model latente + consistencia temporal **SimSiam** + planificación deliberativa **Latent MCTS (PUCT)**. |
 | **PPO (v1 - v5)** | Policy Gradient | [src/doom_agent/algorithms/ppo](src/doom_agent/algorithms/ppo) | Baselines sobre Stable-Baselines3; PPO v5 incluye currículo de habilidades y arquitectura transformer. |
-| **DQN / DDDQN** | Value-Based | [src/doom_agent/algorithms/dqn](src/doom_agent/algorithms/dqn) | Deep Q-Networks con extensiones Dueling y Double DQN. |
-| **A2C / A3C** | Actor-Critic | [src/doom_agent/algorithms/a2c](src/doom_agent/algorithms/a2c), [a3c](src/doom_agent/algorithms/a3c) | Implementaciones sincrónicas y asincrónicas en ViZDoom. |
-| **DDPG** | Deterministic Policy | [src/doom_agent/algorithms/ddpg](src/doom_agent/algorithms/ddpg) | Variante actor-crítico determinista para control continuo. |
+| **DQN / A2C / A3C / DDPG** | Clásicos RL | [src/doom_agent/algorithms](src/doom_agent/algorithms) | Implementaciones clásicas de referencia. |
 
 ---
 
