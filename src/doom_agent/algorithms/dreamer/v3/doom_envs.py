@@ -10,7 +10,9 @@ from vizdoom import DoomGame, Mode, ScreenFormat, ScreenResolution, Button, Game
 from collections import deque
 
 from doom_agent.paths import scenario_path
-from doom_agent.common.actions import UNIVERSAL_ACTION_VECTORS
+from doom_agent.common.actions import COMBAT_ACTION_VECTORS, UNIVERSAL_ACTION_VECTORS
+
+GAME_STATE_VECTOR_DIM = 5  # [health/100, ammo/100, armor/100, selected_weapon/7, frag_delta]
 
 
 def robust_transpose(frame):
@@ -109,6 +111,11 @@ def universal_actions():
     return [list(action) for action in UNIVERSAL_ACTION_VECTORS]
 
 
+def combat_actions():
+    """Extended 14-action FPS combat set adding strafe-left/right + attack."""
+    return [list(action) for action in COMBAT_ACTION_VECTORS]
+
+
 class DoomDreamerEnv:
     """VizDoom environment wrapper for Dreamer V3."""
     
@@ -161,9 +168,11 @@ class DoomDreamerEnv:
         if living_reward is not None:
             self.game.set_living_reward(float(living_reward))
             
-        # Add position variables for movement reward if needed
+        # Add position and multimodal telemetry variables for reward shaping & MLP encoder
         self.game.add_available_game_variable(GameVariable.POSITION_X)
         self.game.add_available_game_variable(GameVariable.POSITION_Y)
+        self.game.add_available_game_variable(GameVariable.ARMOR)
+        self.game.add_available_game_variable(GameVariable.SELECTED_WEAPON)
         
         self.game.set_screen_format(ScreenFormat.RGB24)
         self.game.set_screen_resolution(ScreenResolution.RES_320X240)
@@ -191,11 +200,16 @@ class DoomDreamerEnv:
         self._health_idx = self._first_var_index(GameVariable.HEALTH)
         self._pos_x_idx = self._first_var_index(GameVariable.POSITION_X)
         self._pos_y_idx = self._first_var_index(GameVariable.POSITION_Y)
+        self._armor_idx = self._first_var_index(GameVariable.ARMOR)
+        self._weapon_idx = self._first_var_index(GameVariable.SELECTED_WEAPON)
 
-        # Track game variables for reward shaping
+        # Track game variables for reward shaping & multimodal vector state
         self.last_frag_count = 0.0
         self.last_health = 100.0
         self.last_ammo = 0.0
+        self.last_armor = 0.0
+        self.last_weapon = 0.0
+        self.last_frag_delta = 0.0
         self.episode_ammo_consumed = 0.0
         self.last_x = 0.0
         self.last_y = 0.0
@@ -215,6 +229,19 @@ class DoomDreamerEnv:
         if idx is not None and idx < len(game_variables):
             return float(game_variables[idx])
         return default
+
+    def get_state_vector(self) -> np.ndarray:
+        """Return normalized 5D internal telemetry vector for multimodal encoders."""
+        return np.array(
+            [
+                np.clip(self.last_health / 100.0, 0.0, 2.0),
+                np.clip(self.last_ammo / 100.0, 0.0, 3.0),
+                np.clip(self.last_armor / 100.0, 0.0, 2.0),
+                np.clip(self.last_weapon / 7.0, 0.0, 1.5),
+                np.clip(self.last_frag_delta, -1.0, 5.0),
+            ],
+            dtype=np.float32,
+        )
         
     def reset(self):
         """Reset environment and return initial observation."""
@@ -222,6 +249,9 @@ class DoomDreamerEnv:
         self.last_frag_count = 0.0
         self.last_health = 100.0
         self.last_ammo = 0.0
+        self.last_armor = 0.0
+        self.last_weapon = 0.0
+        self.last_frag_delta = 0.0
         self.episode_ammo_consumed = 0.0
         self.pos_history.clear()
         
@@ -231,6 +261,8 @@ class DoomDreamerEnv:
             self.last_frag_count = self._read_var(gv, self._frag_idx, 0.0)
             self.last_ammo = self._read_var(gv, self._ammo_idx, 0.0)
             self.last_health = self._read_var(gv, self._health_idx, 100.0)
+            self.last_armor = self._read_var(gv, self._armor_idx, 0.0)
+            self.last_weapon = self._read_var(gv, self._weapon_idx, 0.0)
             if self._pos_x_idx is not None and self._pos_y_idx is not None:
                 self.last_x = self._read_var(gv, self._pos_x_idx, 0.0)
                 self.last_y = self._read_var(gv, self._pos_y_idx, 0.0)
@@ -273,15 +305,19 @@ class DoomDreamerEnv:
                 self.last_high_res_render = robust_transpose(state.screen_buffer)
             
             # 3. State update & Reward shaping
+            self.last_frag_delta = 0.0
             if state and state.game_variables is not None:
                 gv = state.game_variables
                 frag_count = self._read_var(gv, self._frag_idx, self.last_frag_count)
                 ammo = self._read_var(gv, self._ammo_idx, self.last_ammo)
                 health = self._read_var(gv, self._health_idx, self.last_health)
+                self.last_armor = self._read_var(gv, self._armor_idx, self.last_armor)
+                self.last_weapon = self._read_var(gv, self._weapon_idx, self.last_weapon)
                 
                 # Frag bonus
                 if frag_count > self.last_frag_count:
-                    reward += (frag_count - self.last_frag_count) * self.frag_bonus
+                    self.last_frag_delta = frag_count - self.last_frag_count
+                    reward += self.last_frag_delta * self.frag_bonus
                 
                 # Ammo consumption & penalty
                 if ammo < self.last_ammo:
@@ -322,10 +358,13 @@ class DoomDreamerEnv:
         info = {
             'health': self.last_health,
             'ammo': self.last_ammo,
+            'armor': self.last_armor,
+            'weapon': self.last_weapon,
             'ammo_consumed': self.episode_ammo_consumed,
             'frags': self.last_frag_count,
             'pos_x': self.last_x,
-            'pos_y': self.last_y
+            'pos_y': self.last_y,
+            'vector': self.get_state_vector(),
         }
         
         return obs, reward, done, info

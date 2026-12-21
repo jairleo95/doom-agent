@@ -119,7 +119,14 @@ class DreamerV3Agent:
         # Start logger at step=action_repeat to prevent immediate step-0 triggers
         self.logger = tools.Logger(self.run_dir, self.config.action_repeat)
 
-        self.obs_space = DoomDictObsSpace({'image': DoomObsSpace(self.config.obs_shape)})
+        self.vector_dim = int(self.config.get('vector_dim', 0)) if self.config.get('use_vector_obs', False) else 0
+        obs_spaces = {'image': DoomObsSpace(self.config.obs_shape)}
+        if self.vector_dim > 0:
+            obs_spaces['vector'] = DoomObsSpace((self.vector_dim,))
+            self.config.encoder['mlp_keys'] = 'vector'
+            self.config.decoder['mlp_keys'] = 'vector'
+
+        self.obs_space = DoomDictObsSpace(obs_spaces)
         self.act_space = DoomActSpace(self.config.action_dim)
         self.dataset = iter([])
 
@@ -181,7 +188,7 @@ class DreamerV3Agent:
             return list(latent_state.values())[0].shape[0]
         return latent_state.shape[0]
 
-    def select_action(self, obs, eval_mode=False, deterministic=None, is_first=None):
+    def select_action(self, obs, eval_mode=False, deterministic=None, is_first=None, vector=None):
         """
         Select action for environment interaction.
 
@@ -190,6 +197,7 @@ class DreamerV3Agent:
             eval_mode: True for deterministic evaluation using isolated eval_state.
             deterministic: Alias for eval_mode (used by some callbacks).
             is_first: Boolean or sequence of booleans indicating episode start.
+            vector: Optional (D,) or (N, D) float32 internal telemetry vector.
         """
         if deterministic is not None:
             eval_mode = deterministic
@@ -224,6 +232,15 @@ class DreamerV3Agent:
                     'is_first': torch.as_tensor(is_first, device=self.device),
                     'is_terminal': torch.zeros(n_envs, dtype=torch.bool, device=self.device),
                 }
+                if self.vector_dim > 0:
+                    if vector is None:
+                        vec_tensor = torch.zeros((n_envs, self.vector_dim), dtype=torch.float32, device=self.device)
+                    else:
+                        vec_arr = np.asarray(vector, dtype=np.float32)
+                        if vec_arr.ndim == 1:
+                            vec_arr = vec_arr[None, ...]
+                        vec_tensor = torch.as_tensor(vec_arr, dtype=torch.float32, device=self.device)
+                    data['vector'] = vec_tensor
 
                 policy_output, next_state = self.agent(
                     data,
@@ -244,7 +261,7 @@ class DreamerV3Agent:
 
     def _prepare_batch(self, batch) -> dict:
         """Convert ReplayBuffer / OfflineDoomDataset batch to NM512 Dreamer format."""
-        return {
+        data = {
             'image': batch['obs'].to(dtype=torch.uint8, device=self.device),
             'action': torch.nn.functional.one_hot(
                 batch['action'].long(), self.config.action_dim
@@ -254,14 +271,71 @@ class DreamerV3Agent:
             'is_terminal': batch['done'].to(self.device),
             'is_last': batch['done'].to(self.device),
         }
+        if self.vector_dim > 0:
+            if 'vector' in batch:
+                data['vector'] = batch['vector'].to(dtype=torch.float32, device=self.device)
+            else:
+                b, t = batch['reward'].shape
+                data['vector'] = torch.zeros((b, t, self.vector_dim), dtype=torch.float32, device=self.device)
+        return data
 
-    def train_step(self, batch):
-        """Train World Model and Actor-Critic (imagination) on a sequence batch."""
+    def train_step(self, batch, freeze_actor: bool = False):
+        """
+        Train World Model and Actor-Critic (imagination) on a sequence batch.
+        When `freeze_actor=True` (soft BC->RL critic warmup), the actor parameters
+        are kept intact while calibrating the world model and critic.
+        """
+        if freeze_actor:
+            return self.train_critic_warmup_step(batch)
         data = self._prepare_batch(batch)
         raw_agent = self._raw_agent
         raw_agent.train()
         raw_agent._train(data)
         return {k: v[-1] for k, v in raw_agent._metrics.items()}
+
+    def train_critic_warmup_step(self, batch):
+        """
+        Soft BC->RL transition step: updates World Model and Value Critic in
+        imagination while keeping the BC-pretrained Actor frozen.
+        """
+        data = self._prepare_batch(batch)
+        raw_agent = self._raw_agent
+        raw_agent.train()
+
+        post, _, wm_metrics = raw_agent._wm._train(data)
+        behavior = raw_agent._task_behavior
+        behavior._update_slow_target()
+
+        reward_fn = lambda f, s, a: raw_agent._wm.heads["reward"](
+            raw_agent._wm.dynamics.get_feat(s)
+        ).mode()
+
+        use_amp = bool(behavior._use_amp and self.device.type == 'cuda')
+        with torch.no_grad():
+            with torch.amp.autocast(self.device.type, enabled=use_amp):
+                imag_feat, imag_state, imag_action = behavior._imagine(
+                    post, behavior.actor, behavior._config.imag_horizon
+                )
+                reward = reward_fn(imag_feat, imag_state, imag_action)
+                target, weights, _ = behavior._compute_target(imag_feat, imag_state, reward)
+
+        with tools.RequiresGrad(behavior.value):
+            with torch.amp.autocast(self.device.type, enabled=use_amp):
+                value = behavior.value(imag_feat[:-1].detach())
+                target_t = torch.stack(target, dim=1)
+                value_loss = -value.log_prob(target_t.detach())
+                slow_target = behavior._slow_value(imag_feat[:-1].detach())
+                if behavior._config.critic["slow_target"]:
+                    value_loss -= value.log_prob(slow_target.mode().detach())
+                value_loss = torch.mean(weights[:-1] * value_loss[:, :, None])
+
+        value_metrics = behavior._value_opt(
+            value_loss, behavior.value.parameters(), retain_graph=False
+        )
+        metrics = dict(wm_metrics)
+        metrics.update(value_metrics)
+        metrics['critic_warmup'] = 1.0
+        return metrics
 
     def train_bc_step(self, batch):
         """

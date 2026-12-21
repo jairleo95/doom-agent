@@ -23,10 +23,16 @@ imag_gradient: reinforce
 actor:
   dist: onehot
   std: none
-# Behavior Cloning (Optional)
+# Behavior Cloning & Soft Offline->Online Transition
 pretrain_bc: false
 pretrain_bc_path: data/expert_replays
 pretrain_steps: 0
+critic_warmup_steps: 0
+
+# DreamerV3.1 Multimodal Telemetry & Combat Action Space
+use_vector_obs: false
+vector_dim: 5
+use_combat_actions: false
 
 # Augmentations & Logic
 symmetry: true

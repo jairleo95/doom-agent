@@ -45,6 +45,12 @@ UNIVERSAL_ACTION_VECTORS: List[List[int]] = [
     [1, 0, 0, 0, 0, 1, 0],  # 11: forward + turn right
 ]
 
+# Extended 14-action FPS combat set adding strafe+attack for dodging while shooting
+COMBAT_ACTION_VECTORS: List[List[int]] = UNIVERSAL_ACTION_VECTORS + [
+    [0, 0, 1, 0, 0, 0, 1],  # 12: strafe left + attack
+    [0, 0, 0, 1, 0, 0, 1],  # 13: strafe right + attack
+]
+
 
 def map_button_vectors_to_action_indices(
     action_vectors: np.ndarray,

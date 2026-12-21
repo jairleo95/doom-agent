@@ -1,0 +1,13 @@
+# @package _global_
+# DreamerV3.1 Multimodal Deathmatch Experiment:
+# Enables 5D telemetry MLP inputs (health, ammo, armor, weapon, frag_delta),
+# extended 14-action combat set (strafe+attack), and soft BC->RL critic warmup.
+
+agent:
+  use_vector_obs: true
+  vector_dim: 5
+  use_combat_actions: true
+  pretrain_bc: true
+  pretrain_bc_path: data/expert_replays
+  pretrain_steps: 5000
+  critic_warmup_steps: 250

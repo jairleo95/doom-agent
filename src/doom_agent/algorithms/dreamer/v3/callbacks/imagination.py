@@ -24,7 +24,7 @@ class ImaginationVideoCallback:
 
     def record_imagination(self, global_step, batch):
         """Record Truth | Prediction | Error rollout video for a replay batch."""
-        if not self.should_render(global_step):
+        if not self.should_render(global_step) or not hasattr(self.agent, "predict_imagination_video"):
             return
 
         try:

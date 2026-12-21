@@ -20,6 +20,7 @@ from doom_agent.algorithms.dreamer.v3.checkpoint_manager import CheckpointManage
 from doom_agent.algorithms.dreamer.v3.curriculum import Curriculum, Stage
 from doom_agent.algorithms.dreamer.v3.doom_envs import (
     DoomDreamerEnv,
+    combat_actions,
     deadly_corridor_actions,
     defend_actions,
     universal_actions,
@@ -28,15 +29,15 @@ from doom_agent.algorithms.dreamer.v3.parallel_fix import Damy, Parallel
 from doom_agent.common.actions import build_horizontal_flip_map
 
 
-def get_action_set(scenario: str) -> List[List[int]]:
+def get_action_set(scenario: str, use_combat_actions: bool = False) -> List[List[int]]:
     """Return the discrete action table for a given scenario name."""
     if "deathmatch" in scenario:
-        return universal_actions()
+        return combat_actions() if use_combat_actions else universal_actions()
     if scenario == "deadly_corridor":
         return deadly_corridor_actions()
     if scenario == "defend_the_center":
         return defend_actions()
-    return universal_actions()
+    return combat_actions() if use_combat_actions else universal_actions()
 
 
 def flip_actions(actions_tensor: torch.Tensor, action_table=None) -> torch.Tensor:
@@ -128,8 +129,10 @@ class DreamerV3Trainer:
 
         self.obs_shape = tuple(cfg.agent.obs_shape)
         self.n_envs = int(cfg.agent.n_envs)
+        self.critic_warmup_steps = int(cfg.agent.get("critic_warmup_steps", 0))
         self.total_curriculum_steps = sum(s.timesteps for s in curriculum.stages)
         self.global_step = 0
+        self._train_updates = 0
 
     def run(self) -> None:
         """Execute all curriculum stages starting from `cfg.start_stage`."""
@@ -204,9 +207,16 @@ class DreamerV3Trainer:
             actions_vec = [np.random.randint(0, len(self.actions)) for _ in range(self.n_envs)]
             step_results = [e.step(a)() for e, a in zip(train_envs, actions_vec)]
 
-            for i, (next_obs, reward, done, _info) in enumerate(step_results):
+            for i, (next_obs, reward, done, info) in enumerate(step_results):
+                vec = info.get("vector") if isinstance(info, dict) else None
                 self.replay_buffer.add(
-                    obs_list[i], actions_vec[i], reward, float(done), is_first_list[i], env_idx=i
+                    obs_list[i],
+                    actions_vec[i],
+                    reward,
+                    float(done),
+                    is_first_list[i],
+                    env_idx=i,
+                    vector=vec,
                 )
                 obs_list[i] = train_envs[i].reset()() if done else next_obs
                 is_first_list[i] = bool(done)
@@ -239,7 +249,12 @@ class DreamerV3Trainer:
 
             if do_flip:
                 batch["action"] = flip_actions(batch["action"], action_table=self.actions)
-            train_metrics = self.agent.train_step(batch)
+            freeze_actor = self._train_updates < self.critic_warmup_steps
+            if freeze_actor and hasattr(self.agent, "train_critic_warmup_step"):
+                train_metrics = self.agent.train_critic_warmup_step(batch)
+            else:
+                train_metrics = self.agent.train_step(batch)
+            self._train_updates += 1
 
             if imag_cb and self.global_step >= last_imag_log_step + imag_cb.render_freq:
                 imag_cb.record_imagination(self.global_step, batch)
@@ -330,8 +345,15 @@ class DreamerV3Trainer:
             stage_completed = False
 
             for i, (next_obs, reward, done, info) in enumerate(step_results):
+                vec = info.get("vector") if isinstance(info, dict) else None
                 self.replay_buffer.add(
-                    obs_list[i], actions_vec[i], reward, float(done), is_first_list[i], env_idx=i
+                    obs_list[i],
+                    actions_vec[i],
+                    reward,
+                    float(done),
+                    is_first_list[i],
+                    env_idx=i,
+                    vector=vec,
                 )
                 env_ep_rewards[i] += reward
                 env_ep_lengths[i] += 1

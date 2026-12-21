@@ -120,7 +120,10 @@ def train_hydra(cfg: DictConfig) -> None:
     seed_everything(int(cfg.seed))
 
     curriculum = _build_curriculum(cfg)
-    actions = get_action_set(cfg.scenario.name)
+    actions = get_action_set(
+        cfg.scenario.name,
+        use_combat_actions=bool(cfg.agent.get("use_combat_actions", False)),
+    )
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "_dreamer"
     log_dir, ckpt_dir = _resolve_output_dirs(cfg, run_id)
     _save_run_metadata(run_id, cfg, curriculum, log_dir)
@@ -159,11 +162,13 @@ def train_hydra(cfg: DictConfig) -> None:
         print(f"Loading checkpoint from: {cfg.resume}")
         agent.load(cfg.resume)
 
+    vector_dim = int(cfg.agent.get("vector_dim", 5)) if cfg.agent.get("use_vector_obs", False) else 0
     replay_buffer = ReplayBuffer(
         capacity=cfg.agent.get("buffer_capacity", 1_000_000),
         sequence_length=agent_config["batch_length"],
         obs_shape=tuple(agent_config["obs_shape"]),
         n_envs=cfg.agent.n_envs,
+        vector_dim=vector_dim,
     )
 
     checkpoint_manager = CheckpointManager(
