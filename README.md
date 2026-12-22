@@ -16,7 +16,8 @@ Plataforma integral de experimentación y benchmarking de **Aprendizaje por Refu
 - 🗺️ **[Roadmap y Arquitectura To-Be (Top 4 SOTA)](docs/ROADMAP_TO_BE.md)**: Plan técnico centrado en el Top 4 para ViZDoom: DreamerV3.1 multimodal, Mamba-PPO / PQN + V-SimBa, R2I / TWISTER y EfficientZero V2 (MCTS).
 - 🔬 **[Benchmarking Científico y Baselines SOTA](docs/BENCHMARKS.md)**: Comparativas reproducibles frente a referentes históricos (*Arnold 2017*, *Intel DFP 2016*, *Sample Factory 2022*) y suite de ablaciones.
 - ⚡ **[Guía de Entrenamiento y Perfiles de Hardware](docs/HARDWARE_AND_TRAINING.md)**: Configuración con Hydra, perfiles GPU (`rtx3060`, `rtx5090`, `rtx6000ada`, `rtx6000_peak`, `h200`) y despliegue reproducible en la nube.
-- 🧠 **[Fundamentos Teóricos y Matemáticos](src/doom_agent/algorithms/dreamer/v3/THEORY.md)**: Derivación del RSSM, escalado SymLog e *Imitation Learning*.
+- 🧠 **[DreamerV3 Explicado Visualmente](docs/DREAMER_V3_EXPLAINED.md)**: Guía concisa e ilustrada del ciclo World Model (RSSM) + aprendizaje en imaginación.
+- 📐 **[Fundamentos Teóricos y Matemáticos](src/doom_agent/algorithms/dreamer/v3/THEORY.md)**: Derivación del RSSM, escalado SymLog e *Imitation Learning*.
 - 📝 **[Changelog Técnico de DreamerV3](src/doom_agent/algorithms/dreamer/v3/CHANGELOG.md)**: Registro detallado de mejoras, correcciones y decisiones de diseño.
 - 📊 **[Resultados Experimentales](RESULTS.md)**: Historial de ejecuciones y métricas exportadas.
 
